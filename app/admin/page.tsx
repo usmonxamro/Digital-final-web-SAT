@@ -53,7 +53,7 @@ import { AdminsPanel } from '@/components/admin/admins-panel'
 import { ModuleImportCard } from '@/components/admin/module-import-card'
 import { BookBankImport } from '@/components/admin/book-bank-import'
 import { BookBankBrowser } from '@/components/admin/book-bank-browser'
-import { BookTestBuilder } from '@/components/admin/book-test-builder'
+import { BookPickFlow } from '@/components/admin/book-pick-flow'
 import { useBookBasket } from '@/components/admin/book-basket'
 import { ChoiceImageRow, uploadQuestionImage } from '@/components/admin/choice-image-slot'
 import { AnswerEntry, AnswerSheet, type AnswerSection } from '@/components/admin/answer-entry'
@@ -1859,7 +1859,7 @@ function BankTab() {
       </div>
       <div className="bg-white border border-line rounded-2xl p-5">
         {view === 'book' && <BookBankBrowser onGoBuilder={() => setView('test')} />}
-        {view === 'test' && <BookTestBuilder onBrowse={() => setView('book')} />}
+        {view === 'test' && <BookPickFlow />}
         {view === 'import' && <BookBankImport />}
         {view === 'skill' && <SkillBankImport />}
       </div>

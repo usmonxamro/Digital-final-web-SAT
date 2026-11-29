@@ -21,6 +21,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
+import { BookPickFlow } from '@/components/admin/book-pick-flow'
 import { QuestionCard } from '@/components/admin/question-card'
 import { basket, useBasket } from '@/components/admin/review-basket'
 import type { Question } from '@/lib/test-data'
@@ -85,7 +86,7 @@ function loadDraft(): Draft {
  * o‘ng tarafdagi panel — tuzilayotgan mock, DRAFT bo‘lib saqlanadi.
  */
 export function MockBuilderPanel() {
-  const [tab, setTab] = useState<'build' | 'twins' | 'suspect'>('build')
+  const [tab, setTab] = useState<'build' | 'book' | 'twins' | 'suspect'>('build')
   const [open, setOpen] = useState<number | null>(null)
   useEffect(() => {
     fetch('/api/admin/suspect?status=open', { cache: 'no-store' })
@@ -99,6 +100,7 @@ export function MockBuilderPanel() {
         {(
           [
             ['build', 'Konstruktor'],
+            ['book', 'Kitobdan tuzish'],
             ['twins', 'Twinlar (egizak savollar)'],
             ['suspect', 'Shubhali savollar'],
           ] as const
@@ -110,7 +112,7 @@ export function MockBuilderPanel() {
           </button>
         ))}
       </div>
-      {tab === 'build' ? <Builder /> : tab === 'twins' ? <TwinsManager /> : <SuspectManager />}
+      {tab === 'build' ? <Builder /> : tab === 'book' ? <BookPickFlow /> : tab === 'twins' ? <TwinsManager /> : <SuspectManager />}
     </div>
   )
 }
