@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Gauge, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, Volume2, VolumeX } from 'lucide-react'
 
 /* ------------------------- YouTube IFrame API types ------------------------ */
-type YTPlayer = {
+export type YTPlayer = {
   playVideo(): void
   pauseVideo(): void
   seekTo(s: number, allowSeekAhead: boolean): void
@@ -28,7 +28,7 @@ declare global {
 }
 
 let apiPromise: Promise<void> | null = null
-function loadYouTubeApi(): Promise<void> {
+export function loadYouTubeApi(): Promise<void> {
   if (window.YT?.Player) return Promise.resolve()
   if (apiPromise) return apiPromise
   apiPromise = new Promise((resolve) => {
@@ -67,11 +67,21 @@ export function ProtectedVideoPlayer({
   videoId,
   title,
   watermark,
+  start,
+  end,
+  subtitle = 'Video tahlil',
+  autoPlay = false,
 }: {
   videoId: string
   title: string
   watermark?: string
+  /** Play only this slice of the video (seconds) — one question of a long walkthrough. */
+  start?: number
+  end?: number
+  subtitle?: string
+  autoPlay?: boolean
 }) {
+  const segStart = Math.max(0, start ?? 0)
   const wrapRef = useRef<HTMLDivElement>(null)
   const mountRef = useRef<HTMLDivElement>(null)
   const playerRef = useRef<YTPlayer | null>(null)
@@ -93,6 +103,11 @@ export function ProtectedVideoPlayer({
   const [directTap, setDirectTap] = useState(false)
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [wmPos, setWmPos] = useState({ x: 12, y: 16 })
+  // The slice the viewer sees: times, the bar and seeking are all relative to it.
+  const segEnd = end && end > segStart ? end : duration
+  const segLen = Math.max(0, segEnd - segStart)
+  const segEndRef = useRef(segEnd)
+  segEndRef.current = end && end > segStart ? end : 0
 
   /* --------------------------------- player -------------------------------- */
   useEffect(() => {
@@ -118,12 +133,16 @@ export function ProtectedVideoPlayer({
           playsinline: 1,
           cc_load_policy: 0,
           origin: window.location.origin,
+          ...(segStart > 0 ? { start: Math.floor(segStart) } : {}),
+          ...(end && end > segStart ? { end: Math.ceil(end) } : {}),
+          ...(autoPlay ? { autoplay: 1 } : {}),
         },
         events: {
           onReady: () => {
             if (cancelled) return
             setReady(true)
             setDuration(playerRef.current?.getDuration() ?? 0)
+            setTime(segStart)
           },
           onStateChange: (e: { data: number }) => {
             const S = window.YT!.PlayerState
@@ -144,7 +163,8 @@ export function ProtectedVideoPlayer({
       playerRef.current = null
       mountRef.current?.replaceChildren()
     }
-  }, [videoId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoId, segStart, end])
 
   // Progress polling while playing.
   useEffect(() => {
@@ -152,8 +172,14 @@ export function ProtectedVideoPlayer({
     const t = setInterval(() => {
       const p = playerRef.current
       if (!p) return
-      setTime(p.getCurrentTime())
+      const now = p.getCurrentTime()
+      setTime(now)
       setBuffered(p.getVideoLoadedFraction())
+      // End of the slice: stop here, the rest of the long video is another question.
+      if (segEndRef.current && now >= segEndRef.current) {
+        p.pauseVideo()
+        setEnded(true)
+      }
     }, 250)
     return () => clearInterval(t)
   }, [playing])
@@ -177,29 +203,35 @@ export function ProtectedVideoPlayer({
     if (!p || !ready) return
     if (playing) p.pauseVideo()
     else {
-      if (ended) p.seekTo(0, true)
+      if (ended) {
+        p.seekTo(segStart, true)
+        setEnded(false)
+      }
       p.playVideo()
       // Mobile browsers may block play() coming from outside the frame.
       setTimeout(() => {
         if (window.YT && playerRef.current?.getPlayerState() !== window.YT.PlayerState.PLAYING) setDirectTap(true)
       }, 1200)
     }
-  }, [playing, ready, ended])
+  }, [playing, ready, ended, segStart])
 
   const seekBy = useCallback((d: number) => {
     const p = playerRef.current
     if (!p) return
-    const t = Math.min(Math.max(0, p.getCurrentTime() + d), p.getDuration() || Infinity)
+    const hi = segEndRef.current || p.getDuration() || Infinity
+    const t = Math.min(Math.max(segStart, p.getCurrentTime() + d), hi)
     p.seekTo(t, true)
     setTime(t)
-  }, [])
+    setEnded(false)
+  }, [segStart])
 
   function seekTo(frac: number) {
     const p = playerRef.current
-    if (!p || !duration) return
-    const t = frac * duration
+    if (!p || !segLen) return
+    const t = segStart + frac * segLen
     p.seekTo(t, true)
     setTime(t)
+    setEnded(false)
   }
 
   function setRate(r: number) {
@@ -254,7 +286,8 @@ export function ProtectedVideoPlayer({
   }
 
   const showChrome = !playing || controlsVisible
-  const progress = duration ? (time / duration) * 100 : 0
+  const rel = Math.min(Math.max(0, time - segStart), segLen)
+  const progress = segLen ? (rel / segLen) * 100 : 0
 
   return (
     <div
@@ -289,7 +322,7 @@ export function ProtectedVideoPlayer({
         }`}
       >
         <div className="truncate text-[13.5px] font-bold text-white sm:text-[15px]">{title}</div>
-        <div className="text-[11px] font-semibold text-white/60">Video tahlil</div>
+        <div className="text-[11px] font-semibold text-white/60">{subtitle}</div>
       </div>
 
       {/* Watermark */}
@@ -384,7 +417,7 @@ export function ProtectedVideoPlayer({
             />
           </div>
           <span className="ml-1 text-[12px] font-semibold tabular-nums text-white/85 sm:text-[12.5px]">
-            {fmt(time)} / {fmt(duration)}
+            {fmt(rel)} / {fmt(segLen)}
           </span>
 
           <div className="relative ml-auto">

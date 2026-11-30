@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Certificate } from '@/components/certificate'
 import { ReportQuestionButton } from '@/components/report-question'
 import { DownloadTestPdfButton, PdfLockedNote } from '@/components/test-pdf'
+import { QuestionVideoButton, useQuestionVideos, type VideoRelation } from '@/components/question-video'
 import type { SectionResult } from '@/lib/scoring'
 import type { Question } from '@/lib/test-data'
 
@@ -96,7 +97,19 @@ function VocabBlock({ words }: { words: VocabEntry[] }) {
   )
 }
 
-function QuestionDetail({ item, vocab }: { item: ReviewItem; vocab?: VocabEntry[] }) {
+function QuestionDetail({
+  item,
+  vocab,
+  testTitle,
+  video,
+  watermark,
+}: {
+  item: ReviewItem
+  vocab?: VocabEntry[]
+  testTitle?: string
+  video?: VideoRelation
+  watermark?: string
+}) {
   const q = item.question
   return (
     <div className="border-t border-[#e2e8f0] bg-[#f8fafc] p-4 sm:p-5">
@@ -159,6 +172,15 @@ function QuestionDetail({ item, vocab }: { item: ReviewItem; vocab?: VocabEntry[
       {q.explanation && (
         <p className="whitespace-pre-line mt-3 rounded-lg bg-white p-3 text-sm text-[#334155]"><MixedText text={q.explanation} /></p>
       )}
+      {video && testTitle && q.id && (
+        <QuestionVideoButton
+          test={testTitle}
+          questionId={q.id}
+          relation={video}
+          myLabel={`${item.moduleLabel} · ${item.index + 1}-savol`}
+          watermark={watermark}
+        />
+      )}
       <VocabBlock words={vocab ?? []} />
     </div>
   )
@@ -183,6 +205,8 @@ export function ScoreReport({
   const [showCertificate, setShowCertificate] = useState(false)
   // vocabulary: one small request, made only once the student opens a question (never during the exam)
   const vocabMap = useMockVocab(testTitle, openIndex !== null)
+  // which questions have a video explanation (their own, or a twin's) — one small request
+  const videos = useQuestionVideos(testTitle, review.map((r) => r.question.id ?? '').filter(Boolean))
 
   return (
     <div className="min-h-dvh bg-[#f8fafc] px-4 py-10 sm:px-8">
@@ -281,8 +305,11 @@ export function ScoreReport({
                       <StatusBadge item={item} />
                     </span>
                     <span className="min-w-0">
-                      <span className="block truncate text-sm font-semibold text-[#0f172a]">
+                      <span className="flex items-center gap-1.5 truncate text-sm font-semibold text-[#0f172a]">
                         Q{item.index + 1}
+                        {item.question.id && videos?.available[item.question.id] && (
+                          <Play className="size-3 fill-[#FF6600] text-[#FF6600]" aria-label="Video tahlil bor" />
+                        )}
                       </span>
                       <span className="block truncate text-xs text-[#64748b]">{item.moduleLabel}</span>
                     </span>
@@ -300,7 +327,15 @@ export function ScoreReport({
                     <ReportQuestionButton testLabel={testTitle} moduleLabel={item.moduleLabel} qNumber={item.index + 1} question={item.question} />
                   </span>
                   </div>
-                  {isOpen && <QuestionDetail item={item} vocab={item.question.id ? vocabMap[item.question.id] : undefined} />}
+                  {isOpen && (
+                    <QuestionDetail
+                      item={item}
+                      vocab={item.question.id ? vocabMap[item.question.id] : undefined}
+                      testTitle={testTitle}
+                      video={item.question.id ? videos?.available[item.question.id] : undefined}
+                      watermark={studentName}
+                    />
+                  )}
                 </div>
               )
             })}

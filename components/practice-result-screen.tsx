@@ -9,6 +9,7 @@ import type { Question } from '@/lib/test-data'
 import { VideoAnalysisCta } from '@/components/score-report'
 import { ReportQuestionButton } from '@/components/report-question'
 import { DownloadTestPdfButton, PdfLockedNote } from '@/components/test-pdf'
+import { QuestionVideoButton, useQuestionVideos } from '@/components/question-video'
 
 export type PracticeReviewItem = {
   index: number
@@ -36,6 +37,7 @@ export function PracticeResultScreen({
   pdfLocked?: boolean
 }) {
   const [openIndex, setOpenIndex] = useState<number | null>(null)
+  const videos = useQuestionVideos(testTitle, review.map((r) => r.question.id ?? '').filter(Boolean))
   const correct = review.filter((r) => r.correct).length
   const incorrect = review.filter((r) => !r.correct && !r.omitted).length
   const omitted = review.filter((r) => r.omitted).length
@@ -163,6 +165,14 @@ export function PracticeResultScreen({
                         <p className="whitespace-pre-line mt-3 rounded-lg bg-white p-3 text-sm text-[#334155]">
                           <MixedText text={item.question.explanation} />
                         </p>
+                      )}
+                      {item.question.id && videos?.available[item.question.id] && (
+                        <QuestionVideoButton
+                          test={testTitle}
+                          questionId={item.question.id}
+                          relation={videos.available[item.question.id]}
+                          myLabel={`${item.index + 1}-savol`}
+                        />
                       )}
                     </div>
                   )}

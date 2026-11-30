@@ -93,6 +93,14 @@ export function SdUiProvider({ children }: { children: React.ReactNode }) {
     }
     setModal(m)
   }, [])
+  // /dashboard?plans=1 (e.g. from a locked video explanation) opens the PRO plans straight away.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (url.searchParams.get('plans') !== '1') return
+    url.searchParams.delete('plans')
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash)
+    setModal('plans')
+  }, [])
   // Background must not scroll while a modal is up.
   useEffect(() => {
     if (!modal) return

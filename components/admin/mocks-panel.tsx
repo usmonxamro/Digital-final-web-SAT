@@ -31,6 +31,7 @@ import type { MockFolder } from '@/app/api/admin/folders/route'
 import { PublishActions } from '@/components/admin/publish-actions'
 import { DownloadTestPdfButton } from '@/components/test-pdf'
 import { VocabImport } from '@/components/admin/vocab-import'
+import { QuestionVideoMarkerButton } from '@/components/admin/question-video-marker'
 import { loadMockPdfItems } from '@/lib/mock-pdf-items'
 import { mockShareUrl } from '@/lib/safe-next'
 import { activeCourseGroups, groupBySlug, groupsOfTask } from '@/lib/course-groups'
@@ -1132,6 +1133,7 @@ function VideoField({ testLabel, onSaved }: { testLabel: string; onSaved: () => 
             O&apos;quvchilar videoni faqat shu mockni yechgandan keyin, saytning o&apos;z pleyerida ko&apos;radi — YouTube havolasi
             ko&apos;rsatilmaydi. Videoni YouTube&apos;da &quot;Unlisted&quot; qilib qo&apos;ying.
           </p>
+          <QuestionVideoMarkerButton testLabel={testLabel} />
         </>
       )}
       {msg && <div className={`mt-1.5 text-[12px] font-semibold ${msg.ok ? 'text-green-deep' : 'text-red-600'}`}>{msg.text}</div>}
