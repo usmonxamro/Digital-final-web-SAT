@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Copy, Loader2, Play, Scissors, Timer, X } from 'lucide-react'
+import { Check, Copy, GripVertical, Loader2, Pause, Play, Scissors, Timer, X } from 'lucide-react'
 import { loadYouTubeApi, type YTPlayer } from '@/components/protected-video-player'
 import { parseYouTubeId } from '@/lib/youtube'
 
@@ -57,6 +57,7 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
   const [url, setUrl] = useState('')
   const [parts, setParts] = useState<{ id: string; title: string }[]>([])
   const pendingSeek = useRef<number | null>(null)
+  const rateRef = useRef(1)
   const [edits, setEdits] = useState<Record<string, Edit>>({})
   const [drafts, setDrafts] = useState<Record<string, { start: string; end: string }>>({})
   const [active, setActive] = useState(0)
@@ -107,6 +108,7 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
         playerVars: { controls: 1, rel: 0, modestbranding: 1, playsinline: 1, origin: window.location.origin },
         events: {
           onReady: () => {
+            playerRef.current?.setPlaybackRate(rateRef.current)
             // «▶» on a question that lives in another part: switch video, then jump.
             if (pendingSeek.current !== null) {
               playerRef.current?.seekTo(pendingSeek.current, true)
@@ -178,14 +180,89 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
     playerRef.current.playVideo()
   }
 
-  // Keyboard: S = start, E = end for the active question (not while typing in a field).
+  /* ------------------------------- transport ------------------------------- */
+  const [playing, setPlaying] = useState(false)
+  const [rate, setRate] = useState(1)
+  useEffect(() => {
+    const t = setInterval(() => {
+      const p = playerRef.current
+      if (p && typeof p.getPlayerState === 'function') setPlaying(p.getPlayerState() === 1)
+    }, 300)
+    return () => clearInterval(t)
+  }, [])
+  function seekBy(d: number) {
+    const p = playerRef.current
+    if (!p || typeof p.getCurrentTime !== 'function') return
+    const dur = p.getDuration() || Infinity
+    const t = Math.min(Math.max(0, p.getCurrentTime() + d), dur)
+    p.seekTo(t, true)
+    setNow(t)
+  }
+  function togglePlay() {
+    const p = playerRef.current
+    if (!p || typeof p.getPlayerState !== 'function') return
+    if (p.getPlayerState() === 1) p.pauseVideo()
+    else p.playVideo()
+  }
+  function changeRate(r: number) {
+    setRate(r)
+    rateRef.current = r
+    playerRef.current?.setPlaybackRate(r)
+  }
+
+  /* ---------------------- resizable video | list split --------------------- */
+  const [leftPct, setLeftPct] = useState(() => {
+    try {
+      const v = Number(localStorage.getItem('qv-marker-left'))
+      return v >= 30 && v <= 82 ? v : 58
+    } catch {
+      return 58
+    }
+  })
+  const [dragging, setDragging] = useState(false)
+  const splitRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!dragging) return
+    const onMove = (e: PointerEvent) => {
+      const box = splitRef.current?.getBoundingClientRect()
+      if (!box) return
+      const pct = ((e.clientX - box.left) / box.width) * 100
+      setLeftPct(Math.min(82, Math.max(30, pct)))
+    }
+    const onUp = () => setDragging(false)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+  }, [dragging])
+  useEffect(() => {
+    if (dragging) return
+    try {
+      localStorage.setItem('qv-marker-left', String(Math.round(leftPct)))
+    } catch {}
+  }, [leftPct, dragging])
+
+  // Keyboard (not while typing in a field): S = start, E = end, Space = play/pause,
+  // ← → = 5 s, Shift + ← → = 10 s.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (e.key === 'Escape') onClose()
       else if (e.key === 's' || e.key === 'S') markStart()
       else if (e.key === 'e' || e.key === 'E') markEnd()
+      else if (e.key === ' ') {
+        e.preventDefault()
+        togglePlay()
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        seekBy(e.shiftKey ? -10 : -5)
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        seekBy(e.shiftKey ? 10 : 5)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -258,9 +335,15 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
         </button>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      <div
+        ref={splitRef}
+        className="relative flex min-h-0 flex-1 flex-col lg:flex-row"
+        style={{ ['--left' as string]: `${leftPct}%` }}
+      >
+        {/* while dragging, the YouTube iframe must not swallow the mouse */}
+        {dragging && <div className="fixed inset-0 z-[95] cursor-col-resize" />}
         {/* video side */}
-        <div className="border-b border-line p-4 lg:border-b-0 lg:border-r">
+        <div className="shrink-0 overflow-y-auto border-b border-line p-4 lg:w-[var(--left)] lg:border-b-0">
           {parts.length > 1 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {parts.map((p) => (
@@ -290,7 +373,52 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
               <div className="flex h-full items-center justify-center text-[13px] text-white/70">YouTube havolasini kiriting</div>
             )}
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            {[-10, -5].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => seekBy(d)}
+                title={d === -10 ? 'Shift + ←' : '←'}
+                className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12.5px] font-bold text-ink hover:bg-slate-100"
+              >
+                ⟲ {Math.abs(d)}s
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={togglePlay}
+              title="Probel"
+              className="flex items-center justify-center rounded-lg bg-ink px-3 py-1.5 text-white"
+              aria-label={playing ? 'Pauza' : "O'ynatish"}
+            >
+              {playing ? <Pause size={15} /> : <Play size={15} />}
+            </button>
+            {[5, 10].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => seekBy(d)}
+                title={d === 10 ? 'Shift + →' : '→'}
+                className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12.5px] font-bold text-ink hover:bg-slate-100"
+              >
+                {d}s ⟳
+              </button>
+            ))}
+            <select
+              value={rate}
+              onChange={(e) => changeRate(Number(e.target.value))}
+              title="Tezlik"
+              className="rounded-lg border border-line bg-white px-2 py-1.5 text-[12.5px] font-bold text-ink"
+            >
+              {[0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => (
+                <option key={r} value={r}>
+                  {r}×
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-ink px-2.5 py-1.5 font-mono text-[14px] font-bold text-white tabular-nums">{fmt(now)}</span>
             <button
               type="button"
@@ -312,6 +440,8 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
           </div>
           <p className="mt-3 text-[12px] leading-relaxed text-ink-faint">
             Videoni qo&apos;ying, savol tahlili boshlanganda <b>S</b>, tugaganda <b>E</b> ni bosing — keyingi savol o&apos;zi faol bo&apos;ladi.
+            <b> ← →</b> — 5 soniya, <b>Shift + ← →</b> — 10 soniya, <b>Probel</b> — pauza. O&apos;rtadagi chiziqni sichqoncha bilan
+            surib, video oynasini kattalashtiring.
             Savollar orasidagi ortiqcha gaplar hech qaysi bo&apos;lakka kirmaydi. «Egizagidan» belgisi bor savollarga o&apos;quvchi boshqa
             mockdagi tahlilni avtomatik ko&apos;radi — ularni qayta belgilash shart emas.
           </p>
@@ -319,8 +449,25 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
           {error && <div className="mt-2 text-[12.5px] font-semibold text-red-600">{error}</div>}
         </div>
 
+        {/* drag handle (desktop) — double-click resets */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title="Surib o'lchamni o'zgartiring (ikki marta bosish — asl holat)"
+          onPointerDown={(e) => {
+            e.preventDefault()
+            setDragging(true)
+          }}
+          onDoubleClick={() => setLeftPct(58)}
+          className={`group hidden w-2 shrink-0 cursor-col-resize items-center justify-center border-x border-line lg:flex ${
+            dragging ? 'bg-orange-200' : 'bg-slate-100 hover:bg-orange-100'
+          }`}
+        >
+          <GripVertical size={14} className="text-ink-faint group-hover:text-orange-600" />
+        </div>
+
         {/* questions side */}
-        <div className="flex min-h-0 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <label className="flex items-center gap-2 border-b border-line bg-white px-4 py-2 text-[12.5px] font-semibold text-ink-soft">
             <input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} />
             Faqat tahlili yo&apos;q savollar
