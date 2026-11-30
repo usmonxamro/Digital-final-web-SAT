@@ -16,7 +16,7 @@ type QItem = {
   inherited: { relation: 'same' | 'twin'; test: string; label: string | null } | null
 }
 
-type Edit = { start: number | null; end: number | null }
+type Edit = { start: number | null; end: number | null; video: string | null }
 
 const fmt = (t: number | null) => {
   if (t === null || !Number.isFinite(t)) return ''
@@ -55,6 +55,8 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
   const [items, setItems] = useState<QItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [url, setUrl] = useState('')
+  const [parts, setParts] = useState<{ id: string; title: string }[]>([])
+  const pendingSeek = useRef<number | null>(null)
   const [edits, setEdits] = useState<Record<string, Edit>>({})
   const [drafts, setDrafts] = useState<Record<string, { start: string; end: string }>>({})
   const [active, setActive] = useState(0)
@@ -72,8 +74,11 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
     }
     const qs: QItem[] = d.questions ?? []
     setItems(qs)
+    const ps: { id: string; title: string }[] = d.parts ?? []
+    setParts(ps)
     const firstOwn = qs.find((q) => q.own)?.own?.videoId
-    setUrl((u) => u || (firstOwn ? `https://youtu.be/${firstOwn}` : d.mockVideoId ? `https://youtu.be/${d.mockVideoId}` : ''))
+    const first = ps[0]?.id ?? firstOwn ?? d.mockVideoId
+    setUrl((u) => u || (first ? `https://youtu.be/${first}` : ''))
     setEdits({})
     setDrafts({})
   }, [testLabel])
@@ -100,6 +105,16 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
         width: '100%',
         height: '100%',
         playerVars: { controls: 1, rel: 0, modestbranding: 1, playsinline: 1, origin: window.location.origin },
+        events: {
+          onReady: () => {
+            // «▶» on a question that lives in another part: switch video, then jump.
+            if (pendingSeek.current !== null) {
+              playerRef.current?.seekTo(pendingSeek.current, true)
+              playerRef.current?.playVideo()
+              pendingSeek.current = null
+            }
+          },
+        },
       })
     })
     const t = setInterval(() => {
@@ -117,13 +132,14 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
 
   /* --------------------------------- values -------------------------------- */
   const valueOf = useCallback(
-    (q: QItem): Edit => edits[q.id] ?? { start: q.own?.start ?? null, end: q.own?.end ?? null },
+    (q: QItem): Edit => edits[q.id] ?? { start: q.own?.start ?? null, end: q.own?.end ?? null, video: q.own?.videoId ?? null },
     [edits],
   )
   const dirtyIds = Object.keys(edits)
 
   function setValue(q: QItem, patch: Partial<Edit>) {
     const next = { ...valueOf(q), ...patch }
+    if ((patch.start !== undefined && patch.start !== null) || (patch.end !== undefined && patch.end !== null)) next.video = videoId
     setEdits((e) => ({ ...e, [q.id]: next }))
     setDrafts((d) => {
       const c = { ...d }
@@ -151,7 +167,13 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
   }
   function playFrom(q: QItem) {
     const v = valueOf(q)
-    if (v.start === null || !playerRef.current) return
+    if (v.start === null) return
+    if (v.video && v.video !== videoId) {
+      pendingSeek.current = v.start
+      setUrl(`https://youtu.be/${v.video}`)
+      return
+    }
+    if (!playerRef.current) return
     playerRef.current.seekTo(v.start, true)
     playerRef.current.playVideo()
   }
@@ -185,11 +207,11 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
       const q = items.find((x) => x.id === id)
       if (!q) continue
       const v = edits[id]
-      if (v.start === null && v.end === null) payload.push({ questionId: id, label: q.label, start: null, end: null })
+      if (v.start === null && v.end === null) payload.push({ questionId: id, label: q.label, start: null, end: null, video: null })
       else if (v.start === null || v.end === null) {
         setMsg({ ok: false, text: `${q.label}: boshi va oxiri ikkalasi ham kerak.` })
         return
-      } else payload.push({ questionId: id, label: q.label, start: v.start, end: v.end })
+      } else payload.push({ questionId: id, label: q.label, start: v.start, end: v.end, video: v.video ?? videoId })
     }
     if (payload.length === 0) return
     setBusy(true)
@@ -239,6 +261,22 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         {/* video side */}
         <div className="border-b border-line p-4 lg:border-b-0 lg:border-r">
+          {parts.length > 1 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {parts.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setUrl(`https://youtu.be/${p.id}`)}
+                  className={`rounded-lg px-3 py-1.5 text-[12.5px] font-bold ${
+                    p.id === videoId ? 'bg-orange-600 text-white' : 'border border-line bg-white text-ink-soft hover:bg-slate-50'
+                  }`}
+                >
+                  {p.title}
+                </button>
+              ))}
+            </div>
+          )}
           <input
             value={url}
             onChange={(e) => setUrl(e.target.value)}
@@ -316,6 +354,11 @@ function Marker({ testLabel, onClose }: { testLabel: string; onClose: () => void
                       </span>
                     )}
                     {dirty && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-800">o&apos;zgardi</span>}
+                    {parts.length > 1 && v.video && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-bold text-ink-soft">
+                        {parts.find((p) => p.id === v.video)?.title ?? 'boshqa video'}
+                      </span>
+                    )}
                   </div>
                   <div className="mt-0.5 truncate text-[12px] text-ink-faint">
                     {q.hasImage ? '🖼 ' : ''}

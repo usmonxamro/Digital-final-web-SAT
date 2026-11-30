@@ -1051,25 +1051,33 @@ function Stat({ icon, label, value }: { icon?: React.ReactNode; label: string; v
 }
 
 function VideoField({ testLabel, onSaved }: { testLabel: string; onSaved: () => void }) {
-  const [current, setCurrent] = useState<string | null | undefined>(undefined)
-  const [url, setUrl] = useState('')
+  // A mock's walkthrough: one YouTube video, or several parts (e.g. one per module).
+  const [rows, setRows] = useState<{ url: string; title: string }[] | undefined>(undefined)
+  const [saved, setSaved] = useState(0)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  const toRows = (parts: { id: string; title: string }[]) =>
+    parts.length ? parts.map((p) => ({ url: `https://youtu.be/${p.id}`, title: p.title })) : [{ url: '', title: '' }]
 
   useEffect(() => {
     fetch(`/api/admin/test-video?testLabel=${encodeURIComponent(testLabel)}`)
       .then((r) => r.json())
-      .then((d) => setCurrent(d.videoId ?? null))
-      .catch(() => setCurrent(null))
+      .then((d) => {
+        const parts: { id: string; title: string }[] = d.parts ?? (d.videoId ? [{ id: d.videoId, title: '' }] : [])
+        setSaved(parts.length)
+        setRows(toRows(parts))
+      })
+      .catch(() => setRows([{ url: '', title: '' }]))
   }, [testLabel])
 
-  async function save(value: string) {
+  async function save(list: { url: string; title: string }[]) {
     setBusy(true)
     setMsg(null)
     const res = await fetch('/api/admin/test-video', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ testLabel, url: value }),
+      body: JSON.stringify({ testLabel, parts: list.filter((r) => r.url.trim()) }),
     }).catch(() => null)
     const d = res ? await res.json().catch(() => ({})) : {}
     setBusy(false)
@@ -1077,61 +1085,97 @@ function VideoField({ testLabel, onSaved }: { testLabel: string; onSaved: () => 
       setMsg({ ok: false, text: d.error ?? 'Xatolik.' })
       return
     }
-    setCurrent(d.videoId ?? null)
-    setUrl('')
-    setMsg({ ok: true, text: d.videoId ? 'Video tahlil biriktirildi.' : "Video olib tashlandi." })
+    const parts: { id: string; title: string }[] = d.parts ?? []
+    setSaved(parts.length)
+    setRows(toRows(parts))
+    setMsg({ ok: true, text: parts.length ? `Video tahlil saqlandi (${parts.length} qism).` : 'Video olib tashlandi.' })
     onSaved()
   }
+
+  const set = (i: number, patch: Partial<{ url: string; title: string }>) =>
+    setRows((rs) => (rs ?? []).map((r, j) => (j === i ? { ...r, ...patch } : r)))
 
   return (
     <div className="rounded-lg border border-line bg-white p-3">
       <div className="mb-2 flex items-center gap-1.5 text-[12.5px] font-extrabold text-ink">
         <MonitorPlay size={14} className="text-orange-600" /> Video tahlil (YouTube)
+        {saved > 0 && (
+          <a
+            href={`/dashboard/analysis?test=${encodeURIComponent(testLabel)}`}
+            target="_blank"
+            rel="noopener"
+            className="ml-2 text-[12px] font-semibold text-green-deep underline"
+          >
+            Biriktirilgan · ko&apos;rish
+          </a>
+        )}
       </div>
-      {current === undefined ? (
+      {rows === undefined ? (
         <Loader2 size={14} className="animate-spin text-ink-faint" />
       ) : (
         <>
-          {current && (
-            <div className="mb-2 flex items-center gap-2 text-[12px] text-ink-soft">
-              <span className="font-semibold text-green-deep">Biriktirilgan</span>
-              <a
-                href={`/dashboard/analysis?test=${encodeURIComponent(testLabel)}`}
-                target="_blank"
-                rel="noopener"
-                className="font-semibold underline"
-              >
-                Ko&apos;rish
-              </a>
+          <div className="space-y-1.5">
+            {rows.map((r, i) => (
+              <div key={i} className="flex flex-wrap items-center gap-1.5">
+                <span className="w-12 shrink-0 text-[11.5px] font-bold text-ink-faint">{i + 1}-qism</span>
+                <input
+                  value={r.url}
+                  onChange={(e) => set(i, { url: e.target.value })}
+                  placeholder="https://youtu.be/... (unlisted yoki public)"
+                  className="min-w-[200px] flex-1 rounded-lg border border-line px-3 py-2 text-[12.5px] focus:border-green focus:outline-none"
+                />
+                <input
+                  value={r.title}
+                  onChange={(e) => set(i, { title: e.target.value })}
+                  placeholder={rows.length > 1 ? `Nomi: masalan «Math Module ${i + 1}»` : 'Nomi (ixtiyoriy)'}
+                  className="w-[190px] rounded-lg border border-line px-3 py-2 text-[12.5px] focus:border-green focus:outline-none"
+                />
+                {rows.length > 1 && (
+                  <button
+                    type="button"
+                    title="Bu qismni olib tashlash"
+                    onClick={() => setRows((rs) => (rs ?? []).filter((_, j) => j !== i))}
+                    className="rounded p-1.5 text-red-600 hover:bg-red-50"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {rows.length < 10 && (
               <button
                 type="button"
-                onClick={() => save('')}
-                disabled={busy}
-                className="ml-auto flex items-center gap-1 rounded px-1.5 py-1 text-red-600 hover:bg-red-50"
+                onClick={() => setRows((rs) => [...(rs ?? []), { url: '', title: '' }])}
+                className="flex items-center gap-1 rounded-lg border border-line px-3 py-2 text-[12.5px] font-bold text-ink-soft hover:bg-slate-50"
               >
-                <Trash2 size={13} /> Olib tashlash
+                <Plus size={13} /> Yana qism qo&apos;shish
               </button>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <input
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder={current ? 'Boshqa video havolasi bilan almashtirish' : 'https://youtu.be/... (unlisted yoki public)'}
-              className="min-w-[220px] flex-1 rounded-lg border border-line px-3 py-2 text-[12.5px] focus:border-green focus:outline-none"
-            />
+            )}
             <button
               type="button"
-              onClick={() => save(url)}
-              disabled={!url.trim() || busy}
+              onClick={() => save(rows)}
+              disabled={busy}
               className="rounded-lg bg-ink px-3.5 py-2 text-[12.5px] font-bold text-white disabled:opacity-40"
             >
               {busy ? <Loader2 size={13} className="animate-spin" /> : 'Saqlash'}
             </button>
+            {saved > 0 && (
+              <button
+                type="button"
+                onClick={() => save([])}
+                disabled={busy}
+                className="ml-auto flex items-center gap-1 rounded px-1.5 py-1 text-[12px] text-red-600 hover:bg-red-50"
+              >
+                <Trash2 size={13} /> Hammasini olib tashlash
+              </button>
+            )}
           </div>
           <p className="mt-1.5 text-[11px] text-ink-faint">
-            O&apos;quvchilar videoni faqat shu mockni yechgandan keyin, saytning o&apos;z pleyerida ko&apos;radi — YouTube havolasi
-            ko&apos;rsatilmaydi. Videoni YouTube&apos;da &quot;Unlisted&quot; qilib qo&apos;ying.
+            Tahlil bir nechta videoga bo&apos;lingan bo&apos;lsa (masalan, har modul alohida), har birini alohida qism qilib
+            qo&apos;shing — o&apos;quvchi ularni tugmalar bilan almashtiradi. O&apos;quvchilar videoni faqat mockni yechgandan
+            keyin, saytning o&apos;z pleyerida ko&apos;radi.
           </p>
           <QuestionVideoMarkerButton testLabel={testLabel} />
         </>

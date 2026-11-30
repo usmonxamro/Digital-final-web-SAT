@@ -4,6 +4,7 @@ import { requireAdmin } from '@/lib/admin-auth'
 import { adminErrorResponse } from '@/lib/admin-errors'
 import { parseYouTubeId } from '@/lib/youtube'
 import { resolveQuestionVideos, type Resolved } from '@/lib/question-video'
+import { videoPartsOf, partTitle } from '@/lib/video-parts'
 
 const MIGRATION = "Avval Supabase'da supabase/v122_question_videos.sql ni ishga tushiring."
 
@@ -56,6 +57,10 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     mockVideoId: (cfg?.video_id as string) ?? null,
+    parts: (() => {
+      const ps = videoPartsOf(cfg)
+      return ps.map((p, i) => ({ id: p.id, title: partTitle(p, i, ps.length) }))
+    })(),
     questions: list.map(({ row, label }) => {
       const r = resolved.get(row.id)
       return {
@@ -87,7 +92,7 @@ export async function PUT(req: NextRequest) {
   const body = await req.json().catch(() => null)
   const test = typeof body?.test === 'string' ? body.test.trim() : ''
   const videoId = typeof body?.video === 'string' ? parseYouTubeId(body.video) : null
-  const items: { questionId: string; label?: string; start: number | null; end: number | null }[] = Array.isArray(body?.items)
+  const items: { questionId: string; label?: string; start: number | null; end: number | null; video?: string }[] = Array.isArray(body?.items)
     ? body.items
     : []
   if (!test) return NextResponse.json({ error: 'Mock nomi kerak.' }, { status: 400 })
@@ -109,12 +114,14 @@ export async function PUT(req: NextRequest) {
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
       return NextResponse.json({ error: `${it.label ?? 'Savol'}: oxiri boshidan keyin bo'lishi kerak.` }, { status: 400 })
     }
-    if (!videoId) return NextResponse.json({ error: "YouTube havolasi noto'g'ri yoki kiritilmagan." }, { status: 400 })
+    // each slice may live in its own video (the walkthrough split per module)
+    const vid = (typeof it.video === 'string' && parseYouTubeId(it.video)) || videoId
+    if (!vid) return NextResponse.json({ error: `${it.label ?? 'Savol'}: YouTube havolasi noto'g'ri yoki kiritilmagan.` }, { status: 400 })
     upserts.push({
       question_id: it.questionId,
       test_label: test,
       q_label: typeof it.label === 'string' ? it.label.slice(0, 80) : null,
-      video_id: videoId,
+      video_id: vid,
       start_sec: start,
       end_sec: end,
       updated_at: new Date().toISOString(),

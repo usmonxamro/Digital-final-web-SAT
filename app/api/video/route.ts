@@ -4,6 +4,7 @@ import { verifySession, SESSION_COOKIE } from '@/lib/auth'
 import { supabaseAdmin } from '@/lib/supabase'
 import { adminIdentity } from '@/lib/admin-auth'
 import { maskId } from '@/lib/youtube'
+import { videoPartsOf, partTitle } from '@/lib/video-parts'
 
 /**
  * The video analysis of a mock — only for a logged-in student who has
@@ -20,7 +21,8 @@ export async function GET(req: NextRequest) {
 
   const supabase = supabaseAdmin()
   const { data: cfg } = await supabase.from('test_configs').select('*').eq('test_label', test).maybeSingle()
-  if (!cfg?.video_id) return NextResponse.json({ error: "Bu mock uchun video tahlil hali qo'shilmagan." }, { status: 404 })
+  const parts = videoPartsOf(cfg)
+  if (parts.length === 0) return NextResponse.json({ error: "Bu mock uchun video tahlil hali qo'shilmagan." }, { status: 404 })
 
   const isAdmin = !!(await adminIdentity().catch(() => null))
   if (!isAdmin) {
@@ -42,5 +44,9 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ title: test, m: maskId(cfg.video_id as string) })
+  return NextResponse.json({
+    title: test,
+    m: maskId(parts[0].id),
+    parts: parts.map((p, i) => ({ m: maskId(p.id), title: partTitle(p, i, parts.length) })),
+  })
 }
