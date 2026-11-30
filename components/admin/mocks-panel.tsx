@@ -32,6 +32,7 @@ import { PublishActions } from '@/components/admin/publish-actions'
 import { DownloadTestPdfButton } from '@/components/test-pdf'
 import { VocabImport } from '@/components/admin/vocab-import'
 import { QuestionVideoMarkerButton } from '@/components/admin/question-video-marker'
+import { ImageCleanupNote } from '@/components/admin/image-cleanup'
 import { loadMockPdfItems } from '@/lib/mock-pdf-items'
 import { mockShareUrl } from '@/lib/safe-next'
 import { activeCourseGroups, groupBySlug, groupsOfTask } from '@/lib/course-groups'
@@ -420,6 +421,7 @@ export function MocksPanel({ visible = true, onEdit }: { visible?: boolean; onEd
 
   return (
     <div>
+      <ImageCleanupNote />
       {/* Bo'limlar: system sections + your own folders. Drop a mock onto any of them. */}
       <div className="mb-2 flex flex-wrap items-center gap-2">
         {SYSTEM_TABS.map((t) => tabButton(t.key, t.label, t.hint))}

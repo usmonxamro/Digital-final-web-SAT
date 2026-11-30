@@ -46,15 +46,18 @@ export async function POST(req: NextRequest) {
     'image/svg+xml': 'svg',
   }
   const ext = EXT[file.type] ?? 'png'
-  const path = `${crypto.randomUUID()}.${ext}`
   const bytes = new Uint8Array(await file.arrayBuffer())
+  // Named by content: uploading the very same picture again reuses the file instead of piling up copies.
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex').slice(0, 32)
+  const path = `${hash}.${ext}`
 
   const { error } = await supabase.storage.from('question-images').upload(path, bytes, {
     contentType: file.type,
     upsert: false,
   })
+  const duplicate = !!error && /exist|duplicate|409/i.test(`${error.message} ${(error as { statusCode?: string }).statusCode ?? ''}`)
 
-  if (error) {
+  if (error && !duplicate) {
     return NextResponse.json(
       { error: `Yuklashda xatolik: ${error.message}. "question-images" bucket mavjudligini tekshiring (supabase/schema.sql).` },
       { status: 500 },
