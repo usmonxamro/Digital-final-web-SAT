@@ -6,7 +6,7 @@ import { HelpModal } from '@/components/marketing/dashboard/help-modal'
 import { NeonBorder } from '@/components/marketing/neon-border'
 import { PlansModal } from '@/components/marketing/dashboard/plans-modal'
 import { Checkout } from '@/components/marketing/dashboard/checkout'
-import { X, Lock, LifeBuoy, Bell, KeyRound, CheckCircle2, Send } from 'lucide-react'
+import { X, Lock, LifeBuoy, Bell, KeyRound, Send } from 'lucide-react'
 
 /** Telegram channel / bot / contact for "Yordam" and "Kursga qo'shilish" (set NEXT_PUBLIC_HELP_URL). */
 export const HELP_URL = process.env.NEXT_PUBLIC_HELP_URL ?? ''
@@ -77,7 +77,7 @@ export function SdUiProvider({ children }: { children: React.ReactNode }) {
   const [code, setCode] = useState('')
   const [codeBusy, setCodeBusy] = useState(false)
   const [codeError, setCodeError] = useState<string | null>(null)
-  const [joined, setJoined] = useState<string | null>(null)
+  const [opening, setOpening] = useState(false)
   // Which group's lock the student tapped — the bot link then asks for exactly that group's code.
   const [codeSlug, setCodeSlug] = useState<string | null>(null)
   const openModal = useCallback((m: ModalKind | null, groupSlug?: string | null) => {
@@ -89,7 +89,7 @@ export function SdUiProvider({ children }: { children: React.ReactNode }) {
     if (m === 'code') {
       setCode('')
       setCodeError(null)
-      setJoined(null)
+      setOpening(false)
       setCodeSlug(groupSlug ?? null)
     }
     setModal(m)
@@ -127,7 +127,7 @@ export function SdUiProvider({ children }: { children: React.ReactNode }) {
   }, [modal, closeModal])
 
   async function redeem() {
-    if (!code.trim() || codeBusy) return
+    if (!code.trim() || codeBusy || opening) return
     setCodeBusy(true)
     setCodeError(null)
     try {
@@ -138,7 +138,13 @@ export function SdUiProvider({ children }: { children: React.ReactNode }) {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) setCodeError(data.error ?? t('Kodni tekshirib bo‘lmadi.'))
-      else setJoined(data.group ?? 'Kurs')
+      else {
+        // No extra "you joined" step: reload (so the lock disappears) straight into the group's tasks.
+        setOpening(true)
+        const query = data.group ? `?course=${encodeURIComponent(data.group)}` : ''
+        window.location.assign(`/dashboard/course-tasks${query}`)
+        return
+      }
     } catch {
       setCodeError(t("Server bilan bog'lanib bo'lmadi."))
     } finally {
@@ -174,48 +180,33 @@ export function SdUiProvider({ children }: { children: React.ReactNode }) {
             ) : modal === 'plans' ? (
               <PlansModal onUpgrade={() => { setModal(null); setCheckout(true) }} />
             ) : modal === 'code' ? (
-              joined ? (
-                <>
-                  <div className="sd-modal-icon sd-pop">
-                    <CheckCircle2 />
-                  </div>
-                  <h2>{t("Guruhga qo'shildingiz!")} 🎉</h2>
-                  <p>
-                    {t('{g} guruhining vazifalari endi siz uchun ochiq.', { g: '\u0000' }).split('\u0000').flatMap((part, i) => (i === 0 ? [part] : [<b key="g">{joined}</b>, part]))}
-                  </p>
-                  <button className="sd-primary" onClick={() => (window.location.href = '/dashboard/course-tasks')}>
-                    {t("Kurslarimga o'tish")}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <div className="sd-modal-icon">
-                    <KeyRound />
-                  </div>
-                  <h2>{t('Guruh kodini kiriting')}</h2>
-                  <p>{t("O'qituvchi Telegram guruhga yuborgan kodni kiriting (masalan: MART-ABC123). Kod faqat bir marta kiritiladi.")}</p>
-                  <input
-                    className="sd-code-input"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value.toUpperCase())}
-                    onKeyDown={(e) => e.key === 'Enter' && redeem()}
-                    placeholder="MART-XXXXXX"
-                    autoFocus
-                    spellCheck={false}
-                    autoComplete="off"
-                  />
-                  {codeError && <div className="sd-code-error">{codeError}</div>}
-                  <button className="sd-primary" onClick={redeem} disabled={codeBusy || !code.trim()}>
-                    {codeBusy ? t('Tekshirilmoqda…') : t('Tasdiqlash')}
-                  </button>
-                  <div className="sd-or">{t('yoki')}</div>
-                  <a className="sd-bot-btn" href={botCodeLink(codeSlug)} target="_blank" rel="noreferrer">
-                    <NeonBorder radius={14} />
-                    <Send size={16} /> {t('Kodni botdan olish')}
-                  </a>
-                  <p className="sd-bot-hint">{t("Telegram bot ochiladi va kod o'zi so'raladi. Guruh o'quvchisi bo'lsangiz — kod darhol beriladi.")}</p>
-                </>
-              )
+              <>
+                <div className="sd-modal-icon">
+                  <KeyRound />
+                </div>
+                <h2>{t('Guruh kodini kiriting')}</h2>
+                <p>{t("O'qituvchi Telegram guruhga yuborgan kodni kiriting (masalan: MART-ABC123). Kod faqat bir marta kiritiladi.")}</p>
+                <input
+                  className="sd-code-input"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.toUpperCase())}
+                  onKeyDown={(e) => e.key === 'Enter' && redeem()}
+                  placeholder="MART-XXXXXX"
+                  autoFocus
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                {codeError && <div className="sd-code-error">{codeError}</div>}
+                <button className="sd-primary" onClick={redeem} disabled={codeBusy || opening || !code.trim()}>
+                  {opening ? t('Vazifalar ochilmoqda…') : codeBusy ? t('Tekshirilmoqda…') : t('Tasdiqlash')}
+                </button>
+                <div className="sd-or">{t('yoki')}</div>
+                <a className="sd-bot-btn" href={botCodeLink(codeSlug)} target="_blank" rel="noreferrer">
+                  <NeonBorder radius={14} />
+                  <Send size={16} /> {t('Kodni botdan olish')}
+                </a>
+                <p className="sd-bot-hint">{t("Telegram bot ochiladi va kod o'zi so'raladi. Guruh o'quvchisi bo'lsangiz — kod darhol beriladi.")}</p>
+              </>
             ) : (
               <>
                 <div className="sd-modal-icon">{m.icon}</div>

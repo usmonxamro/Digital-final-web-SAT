@@ -506,4 +506,5 @@ export const ru: Record<string, string> = {
  "Bu email bilan hisob topilmadi.": "Аккаунт с таким email не найден.",
  "Bu telefon raqami bilan hisob topilmadi.": "Аккаунт с таким номером не найден.",
  "Parol yarating": "Придумайте пароль",
+ "Vazifalar ochilmoqda…": "Открываем задания…",
 }

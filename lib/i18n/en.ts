@@ -506,4 +506,5 @@ export const en: Record<string, string> = {
  "Bu email bilan hisob topilmadi.": "No account with this email.",
  "Bu telefon raqami bilan hisob topilmadi.": "No account with this phone number.",
  "Parol yarating": "Create a password",
+ "Vazifalar ochilmoqda…": "Opening your tasks…",
 }
