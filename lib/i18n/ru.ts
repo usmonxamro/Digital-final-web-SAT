@@ -505,4 +505,5 @@ export const ru: Record<string, string> = {
  "Bu hisob Google orqali ochilgan. «Google bilan davom etish» tugmasini bosing.": "Этот аккаунт создан через Google. Нажмите «Продолжить с Google».",
  "Bu email bilan hisob topilmadi.": "Аккаунт с таким email не найден.",
  "Bu telefon raqami bilan hisob topilmadi.": "Аккаунт с таким номером не найден.",
+ "Parol yarating": "Придумайте пароль",
 }

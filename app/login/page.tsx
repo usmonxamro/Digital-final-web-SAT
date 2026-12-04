@@ -308,7 +308,7 @@ function SignIn() {
 
             <div className="space-y-1">
               <div className="flex items-center justify-between">
-                <label className="block text-xs font-medium text-slate-300">{t('Parol')}</label>
+                <label className="block text-xs font-medium text-slate-300">{mode === 'signup' ? t('Parol yarating') : t('Parol')}</label>
                 {mode === 'signin' && (
                   <a
                     href="#"
