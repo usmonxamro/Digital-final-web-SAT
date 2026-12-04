@@ -59,7 +59,21 @@ export async function POST(req: NextRequest) {
     user = candidates.find((u) => u.phone === phone) ?? candidates[0]
   }
 
-  if (!user || !user.password_hash || !(await verifyPassword(password, user.password_hash))) {
+  // Many visitors type an email + password into «Kirish» without ever registering: say so plainly, so the
+  // form can move them to sign-up (sign-up already reveals whether an email is taken; attempts are rate-limited).
+  if (!user) {
+    return NextResponse.json(
+      { error: email ? "Bu email bilan hisob topilmadi." : "Bu telefon raqami bilan hisob topilmadi.", code: 'no_account' },
+      { status: 401 },
+    )
+  }
+  if (!user.password_hash) {
+    return NextResponse.json(
+      { error: "Bu hisob Google orqali ochilgan. «Google bilan davom etish» tugmasini bosing.", code: 'google_only' },
+      { status: 401 },
+    )
+  }
+  if (!(await verifyPassword(password, user.password_hash))) {
     return NextResponse.json({ error: email ? "Email yoki parol noto'g'ri." : "Telefon raqam yoki parol noto'g'ri." }, { status: 401 })
   }
 

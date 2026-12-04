@@ -1,0 +1,31 @@
+/* Sign-in page: one screen on every device; two columns on desktop. */
+.sbu-login-shell{min-height:100vh;min-height:100dvh}
+.sbu-aside{display:none}
+.sbu-main{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;padding:68px 14px 18px;position:relative;z-index:10}
+.sbu-card{padding:18px 16px}
+@media (min-width:640px){.sbu-card{padding:26px 30px}}
+@media (min-width:1024px){
+  .sbu-login-shell{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
+  .sbu-aside{display:flex;flex-direction:column;justify-content:space-between;gap:24px;position:relative;z-index:10;overflow:hidden;padding:76px clamp(32px,5vw,88px) 28px;border-right:1px solid rgba(255,255,255,.07);background:linear-gradient(160deg,color-mix(in srgb,var(--color-orange-600) 16%,transparent),transparent 62%)}
+  .sbu-brand-mobile{display:none!important}
+}
+.sbu-type{min-height:2.5em;font-size:clamp(26px,2.7vw,42px);line-height:1.22;font-weight:800;letter-spacing:-.02em;color:#fff;max-width:15em}
+.sbu-caret{display:inline-block;width:3px;height:1em;margin-left:4px;vertical-align:-.12em;border-radius:2px;background:var(--color-orange-500);animation:sbu-blink 1s steps(1) infinite}
+@keyframes sbu-blink{50%{opacity:0}}
+.sbu-chips span{position:absolute;display:grid;place-items:center;min-width:58px;height:58px;padding:0 14px;border-radius:18px;border:1px solid color-mix(in srgb,var(--color-orange-500) 35%,transparent);background:color-mix(in srgb,var(--color-orange-600) 12%,transparent);color:var(--color-orange-300);font:700 20px/1 ui-serif,Georgia,serif;opacity:.7;animation:sbu-float 7s ease-in-out infinite alternate}
+.sbu-chips span:nth-child(1){top:17%;right:12%}
+.sbu-chips span:nth-child(2){top:9%;right:38%;animation-delay:-2s}
+.sbu-chips span:nth-child(3){bottom:15%;right:9%;animation-delay:-4s}
+.sbu-chips span:nth-child(4){bottom:7%;right:34%;animation-delay:-5.5s}
+@keyframes sbu-float{from{transform:translateY(-7px) rotate(-5deg)}to{transform:translateY(9px) rotate(5deg)}}
+/* Short laptop screens and small phones: tighten everything so nothing is cut off. */
+@media (max-height:760px){
+  .sbu-main{padding-top:58px;padding-bottom:10px}
+  .sbu-card{padding-top:14px;padding-bottom:14px}
+  .sbu-card input:not([type=checkbox]){padding-top:8px;padding-bottom:8px}
+  .sbu-card .sbu-big{padding-top:9px;padding-bottom:9px}
+  .sbu-card form>*+*{margin-top:9px}
+  .sbu-sub,.sbu-foot{display:none}
+  .sbu-aside{padding-top:64px;padding-bottom:16px}
+}
+@media (prefers-reduced-motion:reduce){.sbu-chips span,.sbu-caret{animation:none}}

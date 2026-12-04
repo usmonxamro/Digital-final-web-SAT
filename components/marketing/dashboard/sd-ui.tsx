@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useT } from '@/components/i18n-provider'
 import { HelpModal } from '@/components/marketing/dashboard/help-modal'
+import { NeonBorder } from '@/components/marketing/neon-border'
 import { PlansModal } from '@/components/marketing/dashboard/plans-modal'
 import { Checkout } from '@/components/marketing/dashboard/checkout'
 import { X, Lock, LifeBuoy, Bell, KeyRound, CheckCircle2, Send } from 'lucide-react'
@@ -192,13 +193,13 @@ export function SdUiProvider({ children }: { children: React.ReactNode }) {
                     <KeyRound />
                   </div>
                   <h2>{t('Guruh kodini kiriting')}</h2>
-                  <p>{t("O'qituvchi Telegram guruhga yuborgan kodni kiriting (masalan: NOYABR-ABC123). Kod faqat bir marta kiritiladi.")}</p>
+                  <p>{t("O'qituvchi Telegram guruhga yuborgan kodni kiriting (masalan: MART-ABC123). Kod faqat bir marta kiritiladi.")}</p>
                   <input
                     className="sd-code-input"
                     value={code}
                     onChange={(e) => setCode(e.target.value.toUpperCase())}
                     onKeyDown={(e) => e.key === 'Enter' && redeem()}
-                    placeholder="NOYABR-XXXXXX"
+                    placeholder="MART-XXXXXX"
                     autoFocus
                     spellCheck={false}
                     autoComplete="off"
@@ -209,6 +210,7 @@ export function SdUiProvider({ children }: { children: React.ReactNode }) {
                   </button>
                   <div className="sd-or">{t('yoki')}</div>
                   <a className="sd-bot-btn" href={botCodeLink(codeSlug)} target="_blank" rel="noreferrer">
+                    <NeonBorder radius={14} />
                     <Send size={16} /> {t('Kodni botdan olish')}
                   </a>
                   <p className="sd-bot-hint">{t("Telegram bot ochiladi va kod o'zi so'raladi. Guruh o'quvchisi bo'lsangiz — kod darhol beriladi.")}</p>

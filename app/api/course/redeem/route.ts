@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   if (!session) return NextResponse.json({ error: 'Avval tizimga kiring.' }, { status: 401 })
 
   const body = (await req.json().catch(() => null)) as { code?: unknown } | null
-  const raw = typeof body?.code === 'string' ? body.code.slice(0, 40) : ''
+  const raw = typeof body?.code === 'string' ? body.code.slice(0, 64) : ''
 
   let supabase
   try {
@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Kod mos kelmadi. Botdagi kodni qo'lda yozmang — kod ustiga bosing (u avtomatik nusxalanadi) va shu yerga joylang. Bo'lmasa, guruhdagi umumiy kodni (NOYABR-… yoki DEKABR-…) kiriting.",
+          "Kod mos kelmadi. Botdagi kodni qo'lda yozmang — kod ustiga bosing (u avtomatik nusxalanadi) va shu yerga joylang. Bo'lmasa, guruhdagi umumiy kodni (masalan MART-… yoki DEKABR-…) kiriting.",
       },
       { status: 400 },
     )

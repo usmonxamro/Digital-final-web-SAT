@@ -58,14 +58,14 @@ export async function POST(req: NextRequest) {
   if (phone) {
     const existing = await usersWithPhone(supabase, phone, 'id')
     if (existing.length > 0) {
-      return NextResponse.json({ error: 'Bu telefon raqami bilan hisob allaqachon mavjud.' }, { status: 409 })
+      return NextResponse.json({ error: 'Bu telefon raqami bilan hisob allaqachon mavjud.', code: 'exists' }, { status: 409 })
     }
   }
   if (email) {
     const { data: byEmail, error: emailErr } = await supabase.from('users').select('id').ilike('email', likeEscape(email)).limit(1)
     if (emailErr) return NextResponse.json({ error: "Email bilan ro'yxatdan o'tish hali yoqilmagan (v50 SQL kerak)." }, { status: 503 })
     if ((byEmail ?? []).length > 0) {
-      return NextResponse.json({ error: 'Bu email bilan hisob allaqachon mavjud.' }, { status: 409 })
+      return NextResponse.json({ error: 'Bu email bilan hisob allaqachon mavjud.', code: 'exists' }, { status: 409 })
     }
   }
 
