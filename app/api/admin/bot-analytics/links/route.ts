@@ -5,6 +5,7 @@ import { requireTahlilAccess } from '@/lib/tahlil-auth'
 import { clearPayloads } from '@/lib/bot-analytics-cache'
 import { fetchAll } from '@/lib/db-paginate'
 import { likeEscape } from '@/lib/email'
+import { HIDDEN_TG } from '@/lib/bot-analytics'
 
 /**
  * "Sayt ↔ Telegram" links. A mock solved on the website only counts for a Telegram student after his site account
@@ -104,7 +105,7 @@ export async function GET(req: NextRequest) {
 
   const byTg = new Map<number, Row>()
   for (const m of mem.data) {
-    if (linkedTg.has(m.tg_id)) continue
+    if (linkedTg.has(m.tg_id) || HIDDEN_TG.has(Number(m.tg_id))) continue
     const r = byTg.get(m.tg_id) ?? { tg: m.tg_id, name: realName.get(m.tg_id) || m.fullname || '', username: m.username ?? '', groups: [], suggestions: [] }
     r.groups.push(title.get(m.chat_id) ?? '')
     byTg.set(m.tg_id, r)

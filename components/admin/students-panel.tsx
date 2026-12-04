@@ -648,13 +648,7 @@ function MockView({ model, code, chat, open, headers }: { model: BotModel; code:
                       </td>
                       <td className="max-w-[190px] px-2 py-2">
                         <div className="truncate font-bold text-ink">{model.name(r.tg)}</div>
-                        {(r.tries > 1 || r.elsewhere) && (
-                          <div className="text-[10.5px] text-ink-faint">
-                            {r.tries > 1 ? `${r.tries} marta yuborgan` : ''}
-                            {r.tries > 1 && r.elsewhere ? ' · ' : ''}
-                            {r.elsewhere ? 'boshqa guruhdan' : ''}
-                          </div>
-                        )}
+                        {r.tries > 1 && <div className="text-[10.5px] text-ink-faint">{r.tries} marta yuborgan</div>}
                       </td>
                       <td className="px-2 py-2">
                         <div className="flex items-center gap-2">
@@ -688,6 +682,7 @@ function MockView({ model, code, chat, open, headers }: { model: BotModel; code:
                       className="rounded-full border border-line px-2.5 py-1 text-[11.5px] font-semibold text-ink-soft hover:border-green hover:text-ink"
                     >
                       {model.name(tg)}
+                      {m.solvedElsewhere.has(tg) && <span className="font-normal text-ink-faint"> · boshqa joyda yechgan</span>}
                     </button>
                   ))}
               </div>

@@ -5,7 +5,7 @@ import { adminErrorResponse } from '@/lib/admin-errors'
 import { isMissingTable } from '@/lib/db-errors'
 import { botTestQuestions } from '@/lib/bot-question-map'
 import { fetchAll } from '@/lib/db-paginate'
-import type { BotAnalyticsData, BotAnswersData } from '@/lib/bot-analytics'
+import { HIDDEN_TG, type BotAnalyticsData, type BotAnswersData } from '@/lib/bot-analytics'
 import { verifyTahlilKey } from '@/lib/tahlil-link'
 import { TAHLIL_HEADER } from '@/lib/tahlil-link-client'
 import { getPayload, getQuestionMap, setPayload, setQuestionMap } from '@/lib/bot-analytics-cache'
@@ -99,9 +99,10 @@ export async function GET(req: NextRequest) {
     if (isMissingTable(failed.error)) return NextResponse.json({ missing: true })
     return NextResponse.json({ error: failed.error.message }, { status: 500 })
   }
+  members.data = members.data.filter((m) => !HIDDEN_TG.has(Number(m.tg_id)))
   const students = [...new Set(members.data.map((m) => m.tg_id))]
 
-  // 3) attempts of those students (+ anything sent from an active group) and the website attempts, all at once
+  // 3) attempts of the current members (removed students are not loaded) and their website attempts, all at once
   type BotRow = {
     id: number
     tg_id: number | null
@@ -120,13 +121,6 @@ export async function GET(req: NextRequest) {
     attemptQueries.push(
       fetchAll<BotRow>((from, to) =>
         sb.from('attempt_log').select(ATT).eq('source', 'bot').not('bot_code', 'is', null).in('tg_id', chunk).order('id').range(from, to),
-      ),
-    )
-  }
-  if (activeChats.length) {
-    attemptQueries.push(
-      fetchAll<BotRow>((from, to) =>
-        sb.from('attempt_log').select(ATT).eq('source', 'bot').not('bot_code', 'is', null).not('tg_id', 'is', null).in('chat_id', activeChats).order('id').range(from, to),
       ),
     )
   }

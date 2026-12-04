@@ -305,7 +305,7 @@ export function MonitorPanel() {
                           <b className="text-ink">Bajarmagan:</b>{' '}
                           {model
                             .assigned(chat!)
-                            .filter((x) => !model.solved(r.tg, x.code))
+                            .filter((x) => !model.solvedIn(r.tg, x.code, chat!))
                             .slice(0, 8)
                             .map((x) => model.testName(x.code))
                             .join(', ')}

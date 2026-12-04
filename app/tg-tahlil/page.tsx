@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Script from 'next/script'
+import { ThemeSwitch } from '@/components/marketing/theme-switch'
 import { StudentsPanel } from '@/components/admin/students-panel'
 import { TAHLIL_HEADER } from '@/lib/tahlil-link-client'
 
@@ -39,6 +40,9 @@ export default function TgTahlilPage() {
     <div className="admin-root min-h-screen bg-bg">
       <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" onLoad={onTelegram} />
       <div className="adm-content mx-auto max-w-[1280px] px-3 py-4 sm:px-6">
+        <div className="mb-2 flex justify-end">
+          <ThemeSwitch />
+        </div>
         {key === undefined ? null : key ? (
           <StudentsPanel headers={{ [TAHLIL_HEADER]: key }} />
         ) : (

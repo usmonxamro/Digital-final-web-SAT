@@ -3,12 +3,15 @@
  * The API (/api/admin/bot-analytics) sends raw rows once; every chart is computed here in the browser.
  *
  * Rules (the same ones the bot uses):
+ *  - Only current members of G count in G (a removed student disappears from the group's numbers).
  *  - An attempt belongs to group G when it was sent from G (chat = G), or it has no group
- *    (chat = null) but the student is in G and the test is assigned to G.
- *  - A student "did" an assigned test if they solved it at any time, anywhere
- *    (he often assigns a mock days after students already solved it).
+ *    (chat = null) but the test is assigned to G. An attempt sent from another group never counts in G.
+ *  - A student "did" an assigned test in G if G has such an attempt (at any time, also before it was assigned).
  *  - Rankings use each student's FIRST attempt (a re-solve with permission doesn't replace it).
  */
+
+/** Not students: Telegram's service accounts and the bot's owners — never shown in the analysis. */
+export const HIDDEN_TG: ReadonlySet<number> = new Set([777000, 136817688, 1087968824, 1271266957, 924190461, 7703440792])
 
 export type BotTest = {
   code: string
@@ -75,15 +78,15 @@ export type MockRow = {
   scaled: number | null
   /** how many times this student sent this test in total */
   tries: number
-  /** solved, but from another group (still counts as done) */
-  elsewhere: boolean
 }
 export type QuestionStat = { no: number; key: string; n: number; wrong: number; wrongPct: number }
 export type MockStats = {
   test: BotTest | undefined
   rows: MockRow[]
-  /** group members who have not solved it (group view only) */
+  /** group members who have not solved it in this group (group view only) */
   notSolved: number[]
+  /** those of notSolved who solved it only in another group (their result is not counted here) */
+  solvedElsewhere: Set<number>
   questions: QuestionStat[]
   avgPct: number | null
   medianPct: number | null
@@ -177,8 +180,6 @@ export class BotModel {
       this.byStudent.get(a.tg)!.push(a)
       if (!this.byTest.has(a.code)) this.byTest.set(a.code, [])
       this.byTest.get(a.code)!.push(a)
-      // sending from a group makes you a visible student of it even if the bot never saw you join
-      if (a.chat != null && this.group.has(a.chat)) join(a.chat, a.tg)
     }
   }
 
@@ -210,34 +211,31 @@ export class BotModel {
     return this.data.groups.filter((g) => this.isAssigned(g.chatId, code)).map((g) => g.chatId)
   }
   inGroup(a: BotAttempt, chat: number): boolean {
+    if (!this.membersOfGroup.get(chat)?.has(a.tg)) return false
     if (a.chat != null) return a.chat === chat
-    if (!this.membersOfGroup.get(chat)?.has(a.tg) || !this.isAssigned(chat, a.code)) return false
-    // Solved before joining this group (e.g. moved here from another group) → it belongs to the old group.
+    if (!this.isAssigned(chat, a.code)) return false
+    // In only one group with this test → nothing to confuse it with.
+    if (this.groupsOf(a.tg).filter((c) => this.isAssigned(c, a.code)).length < 2) return true
+    // In several: solved before joining this one → it belongs to the older group.
     const joined = this.joinedAt.get(`${chat}|${a.tg}`)
     return !joined || a.at >= joined
   }
-  solved(tg: number, code: string): boolean {
-    return (this.byStudent.get(tg) ?? []).some((a) => a.code === code)
+  solvedIn(tg: number, code: string, chat: number): boolean {
+    return (this.byStudent.get(tg) ?? []).some((a) => a.code === code && this.inGroup(a, chat))
   }
 
   // ---------- one test ----------
-  /** First attempt per student; in a group view the group's own attempt wins over one sent from elsewhere. */
+  /** First attempt per student; a group view counts only that group's own attempts. */
   mock(code: string, chat: number | null = null): MockStats {
     const test = this.test.get(code)
     const all = this.byTest.get(code) ?? []
     const tries = new Map<number, number>()
     for (const a of all) tries.set(a.tg, (tries.get(a.tg) ?? 0) + 1)
 
-    const pick = new Map<number, { a: BotAttempt; elsewhere: boolean }>()
-    if (chat == null) {
-      for (const a of all) if (!pick.has(a.tg)) pick.set(a.tg, { a, elsewhere: false })
-    } else {
-      const members = this.membersOfGroup.get(chat) ?? new Set<number>()
-      for (const a of all) if (this.inGroup(a, chat) && !pick.has(a.tg)) pick.set(a.tg, { a, elsewhere: false })
-      for (const a of all) if (members.has(a.tg) && !pick.has(a.tg)) pick.set(a.tg, { a, elsewhere: true })
-    }
+    const pick = new Map<number, BotAttempt>()
+    for (const a of all) if ((chat == null || this.inGroup(a, chat)) && !pick.has(a.tg)) pick.set(a.tg, a)
     const rows: MockRow[] = [...pick.entries()]
-      .map(([tg, { a, elsewhere }]) => ({ rank: 0, tg, attempt: a, pct: pct(a), scaled: scaled(a), tries: tries.get(tg) ?? 1, elsewhere }))
+      .map(([tg, a]) => ({ rank: 0, tg, attempt: a, pct: pct(a), scaled: scaled(a), tries: tries.get(tg) ?? 1 }))
       .sort((x, y) => (y.scaled ?? -1) - (x.scaled ?? -1) || y.pct - x.pct || x.attempt.at.localeCompare(y.attempt.at))
     rows.forEach((r, i) => {
       const prev = rows[i - 1]
@@ -251,6 +249,7 @@ export class BotModel {
       test,
       rows,
       notSolved,
+      solvedElsewhere: new Set(notSolved.filter((tg) => tries.has(tg))),
       questions,
       avgPct: mean(rows.map((r) => r.pct)),
       medianPct: median(rows.map((r) => r.pct)),
@@ -265,7 +264,7 @@ export class BotModel {
     const members = this.members(chat)
     const assigned = this.assigned(chat)
     let done = 0
-    for (const tg of members) for (const a of assigned) if (this.solved(tg, a.code)) done++
+    for (const tg of members) for (const a of assigned) if (this.solvedIn(tg, a.code, chat)) done++
     const atts = this.data.attempts.filter((a) => this.inGroup(a, chat))
     const last = atts.reduce<string | null>((m, a) => (!m || a.at > m ? a.at : m), null)
     const weekAgo = this.now - 7 * DAY
@@ -294,7 +293,7 @@ export class BotModel {
     }
     return {
       tg,
-      done: assigned.filter((x) => this.solved(tg, x.code)).length,
+      done: assigned.filter((x) => this.solvedIn(tg, x.code, chat)).length,
       assigned: assigned.length,
       attempts: mine.length,
       avgPct: mean(mine.map(pct)),
