@@ -8,6 +8,7 @@ import { isMissingColumn } from '@/lib/db-columns'
 import { groupBySlug, configGroups } from '@/lib/course-groups'
 import { cleanSections, legacySection, rowSections, type MockSection } from '@/lib/mock-sections'
 import { loadCourseGroups } from '@/lib/course-groups-db'
+import { cleanCutoffs, type AdaptiveCutoffs } from '@/lib/adaptive'
 
 
 export type ModuleMinutes = { rw1?: number; rw2?: number; m1?: number; m2?: number; seq?: number }
@@ -45,6 +46,9 @@ export type TestConfig = {
   courseGroups: string[]
   /** Suggested time (minutes) shown once on a task's start screen; null = none. */
   recommendedMinutes: number | null
+  /** Adaptive mock: Module 2 is picked (easy / hard) from the Module 1 result. */
+  adaptive: boolean
+  adaptiveCutoffs: AdaptiveCutoffs
 }
 
 /** Keeps only known keys with a sane number of minutes (1–300). */
@@ -133,6 +137,11 @@ export async function POST(req: NextRequest) {
   // Only touched when the caller says so (new mocks are saved as drafts);
   // a plain settings save never flips a published test back to draft.
   if (typeof body?.published === 'boolean') row.published = body.published
+  // Only touched when the caller sends it (a plain settings save keeps what is there).
+  if (typeof body?.adaptive === 'boolean') {
+    row.adaptive = body.adaptive
+    row.adaptive_cutoffs = body.adaptive ? cleanCutoffs(body.adaptiveCutoffs) : null
+  }
   // Going live needs a complete answer key (same rule as /api/admin/publish).
   if (row.published === true) {
     try {
@@ -238,6 +247,8 @@ export async function GET(req: NextRequest) {
       pdfDownload: row.pdf_download === true,
       courseGroups: configGroups(row),
       recommendedMinutes: typeof row.recommended_minutes === 'number' ? row.recommended_minutes : null,
+      adaptive: row.adaptive === true,
+      adaptiveCutoffs: cleanCutoffs(row.adaptive_cutoffs),
     }))
 
     return NextResponse.json(testLabel ? { config: configs[0] ?? null } : { configs })

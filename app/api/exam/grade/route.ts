@@ -5,6 +5,7 @@ import { supabaseAdmin } from '@/lib/supabase'
 import { buildSectionResult } from '@/lib/scoring'
 import { isMissingTable } from '@/lib/db-errors'
 import { fetchAll } from '@/lib/db-paginate'
+import { capScore, cleanCutoffs, cleanRoutes, routeFor, type SectionRoutes } from '@/lib/adaptive'
 import {
   isCorrectAnswer,
   type ChoiceId,
@@ -27,6 +28,7 @@ type Row = {
   explanation: string | null
   domain: string | null
   module_number: number | null
+  module_level?: string | null
 }
 
 /** How many questions of `kind` the exam page actually shows for this test. */
@@ -74,6 +76,7 @@ export async function POST(req: NextRequest) {
   /* ----------------------------- the start record ---------------------------- */
   let label: string
   let wallSec: number | null = null
+  let routes: SectionRoutes = {}
   if (startId) {
     const { data: start } = await supabase.from('mock_starts').select('*').eq('id', startId).maybeSingle()
     if (!start || start.user_id !== session.userId) {
@@ -85,6 +88,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Bu imtihon natijasi allaqachon saqlangan.' }, { status: 409 })
     }
     label = start.test_label as string
+    routes = cleanRoutes(start.routes)
     if (start.started_at) wallSec = Math.max(0, Math.round((Date.now() - new Date(start.started_at as string).getTime()) / 1000))
   } else {
     const { error: probe } = await supabase.from('mock_starts').select('id').limit(1)
@@ -110,7 +114,7 @@ export async function POST(req: NextRequest) {
         .filter((x): x is string => !!x),
     ),
   ]
-  const cols = 'id, kind, type, correct, correct_value, explanation, domain, module_number'
+  const cols = '*'
   async function loadSubmitted(testLabel: string | null) {
     const out: Row[] = []
     for (let i = 0; i < submittedIds.length; i += 100) {
@@ -126,8 +130,8 @@ export async function POST(req: NextRequest) {
     const [{ data: cfg }, loaded, shape] = await Promise.all([
       supabase.from('test_configs').select('*').eq('test_label', label).maybeSingle(),
       loadSubmitted(label),
-      fetchAll<Pick<Row, 'kind' | 'module_number'>>((from, to) =>
-        supabase!.from('questions').select('kind, module_number').eq('test_label', label).order('id').range(from, to),
+      fetchAll<Pick<Row, 'kind' | 'module_number' | 'module_level'>>((from, to) =>
+        supabase!.from('questions').select('kind, module_number, module_level').eq('test_label', label).order('id').range(from, to),
       ),
     ])
     rows = loaded
@@ -136,8 +140,28 @@ export async function POST(req: NextRequest) {
     const practice = subject !== 'full' && (cfg?.placement === 'course_task' || cfg?.scored === false)
     scoringMode = practice ? 'practice' : subject === 'full' ? 'full' : 'single'
     const sequential = subject === 'math' && cfg?.math_layout === 'sequential'
-    if (subject !== 'math') totals.reading = presentedCount(shape.data, 'reading', practice, sequential)
-    if (subject !== 'english') totals.math = presentedCount(shape.data, 'math', practice, sequential)
+    let shown = shape.data
+    if (cfg?.adaptive) {
+      // A section never routed (should not happen) is routed here from its Module 1 answers.
+      const cut = cleanCutoffs(cfg.adaptive_cutoffs)
+      const answerOf = new Map((rawItems as Record<string, unknown>[]).map((r) => [r?.qid, r?.answer]))
+      for (const k of ['reading', 'math'] as const) {
+        if (routes[k]) continue
+        const ok = rows.filter((r) => r.kind === k && r.module_number === 1).filter((r) => {
+          const a = answerOf.get(r.id)
+          return typeof a === 'string' && !!a && isCorrectAnswer({ type: r.type, correct: r.correct ?? undefined, correctValue: r.correct_value ?? undefined } as Question, a.slice(0, 12))
+        }).length
+        routes[k] = routeFor(ok, cut[k])
+      }
+      // Only Module 1 and the routed Module 2 exist for this student.
+      const mine = (r: Pick<Row, 'kind' | 'module_level'>) => !r.module_level || r.module_level === routes[r.kind]
+      shown = shown.filter(mine)
+      rows = rows.filter(mine)
+    } else {
+      routes = {}
+    }
+    if (subject !== 'math') totals.reading = presentedCount(shown, 'reading', practice, sequential)
+    if (subject !== 'english') totals.math = presentedCount(shown, 'math', practice, sequential)
   }
   const byId = new Map(rows.map((r) => [r.id, r]))
 
@@ -183,7 +207,8 @@ export async function POST(req: NextRequest) {
   const section = (k: Kind) => {
     const c = Math.min(tally[k].c, totals[k])
     const i = Math.min(tally[k].i, totals[k] - c)
-    return buildSectionResult(c, i, totals[k] - c - i, totals[k])
+    const r = buildSectionResult(c, i, totals[k] - c - i, totals[k])
+    return { ...r, scaled: totals[k] ? capScore(r.scaled, routes[k]) : r.scaled }
   }
   const rw = section('reading')
   const math = section('math')

@@ -46,6 +46,8 @@ export type Question = {
   domain?: string
   /** 1 or 2 when the question was imported for a specific module (sent by /api/questions). */
   moduleNumber?: 1 | 2
+  /** Adaptive mocks only: which version of Module 2 this question belongs to. */
+  moduleLevel?: 'easy' | 'hard'
   /** Optional visual arrangement of prompt paragraphs / tables / figure /
    *  equations, set in the admin's exam preview. See lib/question-layout.ts. */
   layout?: QuestionLayout | null
@@ -63,6 +65,8 @@ export type TestModule = {
   durationSec: number
   /** Number of questions presented in this module. */
   total: number
+  /** Adaptive Module 2 that the server has not chosen yet (the pool is a placeholder). */
+  adaptivePending?: boolean
   /** Authored question pool; cycled to fill `total`. */
   pool: Question[]
 }

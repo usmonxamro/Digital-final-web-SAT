@@ -46,7 +46,7 @@ function keyFor(moduleId: string, qIndex: number) {
 }
 
 function ExamEngine({
-  modules,
+  modules: initialModules,
   testTitle,
   scoringMode,
   singleSubjectKind,
@@ -77,6 +77,9 @@ function ExamEngine({
   preview?: { published: boolean }
 }) {
   const router = useRouter()
+  // Adaptive mocks fill their Module 2 in after Module 1 is submitted.
+  const [modules, setModules] = useState(initialModules)
+  const [routing, setRouting] = useState<{ idx: number; error: string | null } | null>(null)
   const isMobile = useIsMobile()
   const [moduleIdx, setModuleIdx] = useState(resume?.moduleIdx ?? 0)
   const [phase, setPhase] = useState<Phase>(preview ? 'testing' : (resume?.phase ?? 'moduleIntro'))
@@ -266,6 +269,7 @@ function ExamEngine({
   // Course-group mocks: at 00:00 the clock stops and asks; "continue" keeps counting into minus time.
   useEffect(() => {
     if (phase !== 'testing' || preview) return
+    if (routing) return
     if (timerMode === 'countdown' && timeLeft <= 0 && !overtime) {
       if (allowOvertime) {
         if (!overtimePrompt) setOvertimePrompt(true)
@@ -280,7 +284,7 @@ function ExamEngine({
     }, 1000)
     return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, timeLeft, timerMode, overtime, overtimePrompt])
+  }, [phase, timeLeft, timerMode, overtime, overtimePrompt, routing])
 
   // Computed once the exam reaches the report phase — shared by the on-screen
   // result screen and the background submission to /api/results below.
@@ -350,7 +354,7 @@ function ExamEngine({
 
     return { rw, math, composite, rwTally, mathTally, practiceReview }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answers, keys])
+  }, [answers, keys, modules])
 
   // Once the exam is over, the server grades it (and saves the attempt for
   // scored tests). Only then do the answer keys / explanations arrive.
@@ -564,6 +568,40 @@ function ExamEngine({
     setCalculatorOpen(false)
     setReferenceOpen(false)
     setOvertimePrompt(false)
+    if (modules[moduleIdx + 1]?.adaptivePending) {
+      loadRoutedModule(moduleIdx)
+      return
+    }
+    advance(modules)
+  }
+
+  /** Adaptive: send Module 1 to the server, receive the Module 2 it chose, then move on. */
+  async function loadRoutedModule(idx: number) {
+    const done = modules[idx]
+    setRouting({ idx, error: null })
+    const items = Array.from({ length: done.total }, (_, i) => ({ qid: questionAt(done, i).id, answer: answers[keyFor(done.id, i)] }))
+    try {
+      const res = await fetch('/api/exam/route', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startId, kind: done.kind, items }),
+      })
+      const data = await res.json().catch(() => ({}))
+      const pool: Question[] = data.questions ?? []
+      if (!res.ok || pool.length === 0) {
+        setRouting({ idx, error: data.error ?? 'Keyingi modulni yuklab bo‘lmadi.' })
+        return
+      }
+      const next = modules.map((m, i) => (i === idx + 1 ? { ...m, pool, total: Math.min(m.total, pool.length), adaptivePending: false } : m))
+      setModules(next)
+      setRouting(null)
+      advance(next)
+    } catch {
+      setRouting({ idx, error: "Server bilan bog'lanib bo'lmadi. Internetni tekshirib, qayta urinib ko'ring." })
+    }
+  }
+
+  function advance(modules: TestModule[]) {
     const isLastModule = moduleIdx === modules.length - 1
 
     if (isLastModule) {
@@ -624,6 +662,23 @@ function ExamEngine({
         badge={timerMode === 'countup' && recommendedMinutes ? `Tavsiya etilgan vaqt: ${recommendedMinutes} daqiqa` : undefined}
         onContinue={() => startModule(0)}
       />
+    )
+  }
+
+  if (routing) {
+    return (
+      <div className="flex h-dvh flex-col items-center justify-center gap-4 bg-[#f8fafc] px-6 text-center text-[#0f172a]">
+        {routing.error ? (
+          <>
+            <p className="max-w-sm text-sm font-semibold text-red-600">{routing.error}</p>
+            <button type="button" onClick={() => loadRoutedModule(routing.idx)} className="rounded-lg bg-[var(--ex-a,#0e7c75)] px-5 py-2.5 text-sm font-bold text-white">
+              Qayta urinish
+            </button>
+          </>
+        ) : (
+          <SatLoader variant="exam" theme="light" />
+        )}
+      </div>
     )
   }
 
@@ -957,6 +1012,38 @@ function buildSequentialScoredModule(kind: SectionKind, questions: Question[], t
   ]
 }
 
+/**
+ * Adaptive mock: Module 1 + the routed Module 2 of each section. Before routing the server sends no
+ * Module 2, so it is a placeholder; the admin preview gets both versions and shows them side by side.
+ */
+function buildAdaptiveModules(sections: { kind: SectionKind; questions: Question[] }[], mins: Record<SectionKind, [number, number]>, preview: boolean): TestModule[] | null {
+  const out: TestModule[] = []
+  const full = sections.length === 2
+  for (const [s, { kind, questions }] of sections.entries()) {
+    const cap = kind === 'math' ? 22 : 27
+    const name = kind === 'math' ? 'Math' : 'Reading and Writing'
+    const label = (n: string) => (full ? `Section ${s + 1}, Module ${n}: ${name}` : `Module ${n}: ${name}`)
+    const make = (id: string, n: string, pool: Question[], minutes: number): TestModule => ({
+      id, kind, label: label(n), shortLabel: `${name} — Module ${n}`, durationSec: minutes * 60, total: Math.min(cap, pool.length), pool,
+    })
+    const m1 = questions.filter((q) => q.moduleNumber === 1)
+    const m2 = questions.filter((q) => q.moduleNumber === 2)
+    if (m1.length === 0) return null
+    out.push(make(`${kind}-1`, '1', m1, mins[kind][0]))
+    if (preview) {
+      for (const level of ['easy', 'hard'] as const) {
+        const pool = m2.filter((q) => q.moduleLevel === level)
+        if (pool.length) out.push(make(`${kind}-2-${level}`, `2 (${level})`, pool, mins[kind][1]))
+      }
+    } else if (m2.length) {
+      out.push(make(`${kind}-2`, '2', m2, mins[kind][1]))
+    } else {
+      out.push({ ...make(`${kind}-2`, '2', [{ prompt: '' }], mins[kind][1]), total: cap, adaptivePending: true })
+    }
+  }
+  return out
+}
+
 /** Figures already requested in this tab (prefetch each once). */
 const PREFETCHED = new Set<string>()
 
@@ -1059,7 +1146,19 @@ function PageInner() {
           let singleSubjectKind: SectionKind | undefined
           const timerMode: TimerMode = isCourseTask ? 'countup' : 'countdown'
 
-          if (subject === 'full') {
+          if (config?.adaptive && !isCourseTask && (subject === 'full' || scored)) {
+            const kinds: SectionKind[] = subject === 'full' ? ['reading', 'math'] : [subject === 'math' ? 'math' : 'reading']
+            const sections = await Promise.all(
+              kinds.map(async (kind) => {
+                const r = await fetch(`/api/questions?kind=${kind}&test=${encodeURIComponent(testParam)}${preview ? '&keys=1' : ''}`).then((x) => x.json())
+                return { kind, questions: (r.questions ?? []) as Question[] }
+              }),
+            )
+            if (cancelled) return
+            built = buildAdaptiveModules(sections, { reading: rwMins, math: mathMins }, !!preview)
+            scoringMode = subject === 'full' ? 'full' : 'single'
+            if (subject !== 'full') singleSubjectKind = kinds[0]
+          } else if (subject === 'full') {
             const [[r1, r2], [m1, m2]] = await Promise.all([
               fetchModuleAware('reading', testParam, !!preview),
               fetchModuleAware('math', testParam, !!preview),

@@ -5,6 +5,8 @@ import { adminIdentity, requireAdmin } from '@/lib/admin-auth'
 import { verifySession, SESSION_COOKIE } from '@/lib/auth'
 import { releaseDueMocks } from '@/lib/schedule'
 import type { Question } from '@/lib/test-data'
+import { cleanRoutes } from '@/lib/adaptive'
+import { progressCutoff } from '@/lib/exam-progress'
 
 export async function GET(req: NextRequest) {
   const kind = req.nextUrl.searchParams.get('kind')
@@ -75,7 +77,8 @@ export async function GET(req: NextRequest) {
           .select('id')
           .eq('user_id', session.userId)
           .eq('test_label', test ?? '')
-          .gte('started_at', since)
+          // a saved exam resumed later than 6 hours must still get its questions
+          .or(`started_at.gte.${since},progress_at.gte.${progressCutoff()}`)
           .limit(1),
       ) as Promise<{ data: { id: string }[] | null; error: unknown }>
     }
@@ -87,7 +90,27 @@ export async function GET(req: NextRequest) {
       // (If the v38 table doesn't exist yet, error is set → allow.)
       return NextResponse.json({ questions: [] as Question[] }, { status: 403 })
     }
-    const { data } = await rowsPromise
+    let { data } = await rowsPromise
+
+    // Adaptive mock: a student gets Module 1 and only the Module 2 the server has routed them to.
+    // The admin sees every version only when asking for it (preview ?keys=1, PDF ?all=1).
+    const allVersions = isAdmin && (withKeys || req.nextUrl.searchParams.get('all') === '1')
+    if (!allVersions && (data ?? []).some((r) => r.module_level)) {
+      let level: string | undefined
+      const sess = session ?? verifySession((await cookies()).get(SESSION_COOKIE)?.value)
+      if (sess && test) {
+        const { data: open } = await supabase
+          .from('mock_starts')
+          .select('routes')
+          .eq('user_id', sess.userId)
+          .eq('test_label', test)
+          .is('graded_at', null)
+          .order('started_at', { ascending: false })
+          .limit(1)
+        level = cleanRoutes(open?.[0]?.routes)[kind]
+      }
+      data = (data ?? []).filter((r) => !r.module_level || r.module_level === level)
+    }
 
     const questions: Question[] = (data ?? []).map((row) => ({
       id: row.id,
@@ -106,6 +129,7 @@ export async function GET(req: NextRequest) {
       ...(withKeys ? { correct: row.correct ?? undefined, correctValue: row.correct_value ?? undefined } : {}),
       layout: row.layout ?? undefined,
       moduleNumber: row.module_number === 1 || row.module_number === 2 ? row.module_number : undefined,
+      ...(allVersions && row.module_level ? { moduleLevel: row.module_level } : {}),
     }))
 
     return NextResponse.json({ questions })

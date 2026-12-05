@@ -50,6 +50,7 @@ export async function GET(req: NextRequest) {
             layout: row.layout ?? undefined,
             vocab: cleanVocab(row.vocab).length ? cleanVocab(row.vocab) : undefined,
             moduleNumber: row.module_number === 1 || row.module_number === 2 ? row.module_number : undefined,
+            moduleLevel: row.module_level ?? undefined,
           }),
         )
       }),

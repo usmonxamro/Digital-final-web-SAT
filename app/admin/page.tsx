@@ -64,6 +64,7 @@ import { confirmDiscard, countPictures, useLeaveGuard, useUnsavedChanges } from 
 import { parseLatexQuestions, type LatexImportWarning } from '@/lib/latex-import'
 import { parseTableQuestions, TABLE_TEMPLATE_CSV, type TableImportWarning } from '@/lib/table-import'
 import type { Question, SectionKind } from '@/lib/test-data'
+import { DEFAULT_CUTOFFS } from '@/lib/adaptive'
 import type { MockTestSummary } from '@/app/api/tests/route'
 import { activeCourseGroups, groupBySlug } from '@/lib/course-groups'
 import { useCourseGroups } from '@/components/use-course-groups'
@@ -75,6 +76,7 @@ async function saveModule(opts: {
   questions: Question[]
   testLabel: string
   moduleNumber?: 1 | 2
+  moduleLevel?: 'easy' | 'hard'
   /** false for the general skill bank, which is purely additive — never wipe it. */
   replace?: boolean
 }): Promise<{ ok: boolean; message: string }> {
@@ -87,6 +89,7 @@ async function saveModule(opts: {
         questions: opts.questions,
         testLabel: opts.testLabel,
         moduleNumber: opts.moduleNumber,
+        moduleLevel: opts.moduleLevel,
         // Mock creation/editing always "sets this module to exactly this"
         // (safe against duplicate submits); the skill bank stays additive.
         replace: opts.replace ?? true,
@@ -191,7 +194,7 @@ function PostSaveAnswerEntry({
   targets,
 }: {
   testLabel: string
-  targets: { kind: SectionKind; moduleNumber?: 1 | 2; label: string }[]
+  targets: ModuleTarget[]
 }) {
   const [sections, setSections] = useState<AnswerSection[] | null>(null)
   const [loading, setLoading] = useState(true)
@@ -205,9 +208,10 @@ function PostSaveAnswerEntry({
       targets.map(async (t) => {
         const params = new URLSearchParams({ testLabel, kind: t.kind })
         if (t.moduleNumber) params.set('module', String(t.moduleNumber))
+        if (t.moduleLevel) params.set('level', t.moduleLevel)
         const d = await fetch(`/api/admin/questions?${params.toString()}`).then((r) => r.json())
         return {
-          key: `${t.kind}-${t.moduleNumber ?? 'seq'}`,
+          key: `${t.kind}-${t.moduleNumber ?? 'seq'}${t.moduleLevel ?? ''}`,
           label: t.label,
           questions: (d.questions ?? []) as (Question & { id: string })[],
         } satisfies AnswerSection
@@ -583,6 +587,107 @@ function EnglishMockForm() {
   )
 }
 
+/* ----------------------------- Adaptive mock form -------------------------- */
+
+function AdaptiveMockForm() {
+  const [subject, setSubject] = useState<'full' | 'math' | 'english'>('full')
+  const [mockName, setMockName] = useState('')
+  const [minutes, setMinutes] = useState<ModuleMinutes>({ rw1: 32, rw2: 32, m1: 35, m2: 35 })
+  const [cut, setCut] = useState({ reading: String(DEFAULT_CUTOFFS.reading), math: String(DEFAULT_CUTOFFS.math) })
+  const [boxes, setBoxes] = useState<Record<string, Question[] | null>>({})
+  const [saving, setSaving] = useState(false)
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [savedLabel, setSavedLabel] = useState<string | null>(null)
+
+  const targets = useMemo(() => adaptiveTargets(subject), [subject])
+  const keyOf = (t: ModuleTarget) => `${t.kind}-${t.moduleNumber}${t.moduleLevel ?? ''}`
+  const ready = !!mockName.trim() && targets.every((t) => boxes[keyOf(t)])
+  const minuteKeys: ('rw1' | 'rw2' | 'm1' | 'm2')[] = subject === 'full' ? ['rw1', 'rw2', 'm1', 'm2'] : subject === 'math' ? ['m1', 'm2'] : ['rw1', 'rw2']
+
+  async function handleSave() {
+    if (!ready) return
+    setSaving(true)
+    setResult(null)
+    setSavedLabel(null)
+    const label = mockName.trim()
+    try {
+      const res = await fetch('/api/admin/test-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          testLabel: label,
+          subject,
+          scored: true,
+          placement: 'mock',
+          sections: newMockOptions.sections,
+          access: newMockOptions.access,
+          pdfDownload: newMockOptions.pdf,
+          englishModuleMinutes: minutes.rw1 ?? 32,
+          mathModuleMinutes: minutes.m1 ?? 35,
+          moduleMinutes: Object.fromEntries(minuteKeys.map((k) => [k, minutes[k]])),
+          mathLayout: 'modules',
+          adaptive: true,
+          adaptiveCutoffs: { reading: Number(cut.reading), math: Number(cut.math) },
+          published: false,
+        }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d.error ?? 'Sozlamani saqlab bo‘lmadi.')
+      for (const t of targets) {
+        const r = await saveModule({ kind: t.kind, questions: boxes[keyOf(t)]!, testLabel: label, moduleNumber: t.moduleNumber, moduleLevel: t.moduleLevel })
+        if (!r.ok) throw new Error(`${t.label}: ${r.message}`)
+      }
+      setResult({ ok: true, message: `"${label}" adaptiv mock qoralama sifatida saqlandi.` })
+      setSavedLabel(label)
+    } catch (e) {
+      setResult({ ok: false, message: e instanceof Error ? e.message : "Server bilan bog'lanib bo'lmadi." })
+    }
+    setSaving(false)
+  }
+
+  const cutInput = 'w-20 px-2.5 py-2 rounded-[9px] border border-line text-[13.5px] text-center font-bold focus:outline-none focus:border-green'
+  return (
+    <div>
+      <NewMockGuard lists={targets.map((t) => boxes[keyOf(t)] ?? null)} saved={!!savedLabel} />
+      <MockNameField value={mockName} onChange={setMockName} />
+      <div className="mb-4 flex flex-wrap gap-2">
+        {([['full', 'English + Math'], ['english', 'Faqat English'], ['math', 'Faqat Math']] as const).map(([k, name]) => (
+          <button key={k} type="button" onClick={() => setSubject(k)} className={`rounded-lg border px-3 py-2 text-[12.5px] font-bold ${subject === k ? 'border-green bg-green-mist text-green-deep' : 'border-line text-ink-soft'}`}>
+            {name}
+          </button>
+        ))}
+      </div>
+      <ModuleMinutesField keys={minuteKeys} value={minutes} onChange={setMinutes} />
+      <div className="mb-4 rounded-xl border border-line p-3.5">
+        <div className="mb-2 text-[12px] font-bold text-ink-soft">1-modulda kamida nechta to&apos;g&apos;ri javob bo&apos;lsa hard 2-modul ochiladi</div>
+        <div className="flex flex-wrap gap-5 text-[12.5px] text-ink-soft">
+          {subject !== 'math' && (
+            <label className="flex items-center gap-2">English (27 dan)<input className={cutInput} inputMode="numeric" value={cut.reading} onChange={(e) => setCut((c) => ({ ...c, reading: e.target.value }))} /></label>
+          )}
+          {subject !== 'english' && (
+            <label className="flex items-center gap-2">Math (22 dan)<input className={cutInput} inputMode="numeric" value={cut.math} onChange={(e) => setCut((c) => ({ ...c, math: e.target.value }))} /></label>
+          )}
+        </div>
+      </div>
+      <div className="grid sm:grid-cols-3 gap-3 mb-4">
+        {targets.map((t) => (
+          <ModuleImportCard key={keyOf(t)} title={t.label} expectedCount={t.kind === 'math' ? 22 : 27} onChange={(q) => setBoxes((b) => ({ ...b, [keyOf(t)]: q }))} />
+        ))}
+      </div>
+      <button
+        onClick={handleSave}
+        disabled={!ready || saving}
+        className="w-full py-3 rounded-[10px] font-bold text-[14px] text-white flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed bg-[linear-gradient(135deg,var(--green-deep),var(--green)_65%,var(--green-bright))]"
+      >
+        {saving ? <Loader2 size={16} className="animate-spin" /> : <UploadCloud size={16} />}
+        {saving ? 'Saqlanmoqda...' : 'Adaptiv mockni saqlash'}
+      </button>
+      <ResultBanner result={result} />
+      {savedLabel && <PostSaveAnswerEntry testLabel={savedLabel} targets={targets} />}
+    </div>
+  )
+}
+
 /* ------------------------------ Task (vazifa) form -------------------------- */
 
 /**
@@ -782,9 +887,23 @@ function TaskForm() {
 
 /* ------------------------------ Edit test browser --------------------------- */
 
-type ModuleTarget = { kind: SectionKind; moduleNumber?: 1 | 2; label: string }
+type ModuleTarget = { kind: SectionKind; moduleNumber?: 1 | 2; moduleLevel?: 'easy' | 'hard'; label: string }
+
+/** The boxes of an adaptive mock: per section Module 1, Module 2 easy, Module 2 hard. */
+function adaptiveTargets(subject: 'full' | 'math' | 'english'): ModuleTarget[] {
+  const kinds: SectionKind[] = subject === 'full' ? ['reading', 'math'] : [subject === 'math' ? 'math' : 'reading']
+  return kinds.flatMap((kind): ModuleTarget[] => {
+    const n = kind === 'math' ? 'Math' : 'Eng'
+    return [
+      { kind, moduleNumber: 1, label: `${n} 1-Modul` },
+      { kind, moduleNumber: 2, moduleLevel: 'easy', label: `${n} 2-Modul (easy)` },
+      { kind, moduleNumber: 2, moduleLevel: 'hard', label: `${n} 2-Modul (hard)` },
+    ]
+  })
+}
 
 function modulesFor(test: MockTestSummary): ModuleTarget[] {
+  if (test.adaptive) return adaptiveTargets(test.subject)
   // A task / unscored practice set is one flat list of any length (no modules).
   if (test.subject !== 'full' && (test.placement === 'course_task' || !test.scored)) {
     return [{ kind: test.subject === 'math' ? 'math' : 'reading', label: 'Vazifa savollari (istalgancha)' }]
@@ -824,6 +943,7 @@ type LoadedModule = {
 async function fetchModuleForEdit(label: string, t: ModuleTarget): Promise<{ list: Question[]; ids: string[] }> {
   const params = new URLSearchParams({ testLabel: label, kind: t.kind })
   if (t.moduleNumber) params.set('module', String(t.moduleNumber))
+  if (t.moduleLevel) params.set('level', t.moduleLevel)
   const d = await fetch(`/api/admin/questions?${params.toString()}`, { cache: 'no-store' }).then((r) => r.json())
   const rows = (d.questions ?? []) as (Question & { id: string; moduleNumber?: number })[]
   return {
@@ -831,7 +951,7 @@ async function fetchModuleForEdit(label: string, t: ModuleTarget): Promise<{ lis
     list: rows.map((q) => {
       // The JSON editor never carries answer keys: they are owned by the answer sheet below, so an old
       // copy of them in this text can never overwrite what was saved there.
-      const { id: _id, moduleNumber: _mn, correct: _c, correctValue: _cv, ...rest } = q
+      const { id: _id, moduleNumber: _mn, moduleLevel: _ml, correct: _c, correctValue: _cv, ...rest } = q
       return rest
     }),
   }
@@ -848,7 +968,7 @@ function TestEditorModal({ test, onClose, onChanged }: { test: MockTestSummary; 
   const [saving, setSaving] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [answersKey, setAnswersKey] = useState(0)
-  const keyOf = (t: ModuleTarget) => `${t.kind}-${t.moduleNumber ?? 'seq'}`
+  const keyOf = (t: ModuleTarget) => `${t.kind}-${t.moduleNumber ?? 'seq'}${t.moduleLevel ?? ''}`
 
   useEffect(() => {
     let off = false
@@ -961,7 +1081,7 @@ function TestEditorModal({ test, onClose, onChanged }: { test: MockTestSummary; 
             failed = 'Bekor qilindi.'
             break
           }
-          const r = await saveModule({ kind: m.target.kind, questions: cur, testLabel: test.label, moduleNumber: m.target.moduleNumber })
+          const r = await saveModule({ kind: m.target.kind, questions: cur, testLabel: test.label, moduleNumber: m.target.moduleNumber, moduleLevel: m.target.moduleLevel })
           if (!r.ok) failed = `${m.target.label}: ${r.message}`
           else notes.push(`${m.target.label}: modul qayta yozildi — ${r.message}`)
         }
@@ -1560,7 +1680,7 @@ function SkillBankImport() {
 /* ------------------------------------ page ---------------------------------- */
 
 type Tab = 'builder' | 'monitor' | 'vocab' | 'banners' | 'mocks' | 'new' | 'task' | 'groups' | 'pupils' | 'botsync' | 'edit' | 'bank' | 'stats' | 'users' | 'admins' | 'support' | 'notify' | 'reports'
-type NewMockType = 'full' | 'math' | 'english' | null
+type NewMockType = 'full' | 'math' | 'english' | 'adaptive' | null
 
 /** Left menu of the admin panel, grouped like other admin dashboards: content · people · analytics · settings. */
 const ADMIN_NAV: { title: string; items: { key: Tab; label: string; desc: string; icon: React.ComponentType<{ size?: number }> }[] }[] = [
@@ -1763,7 +1883,7 @@ function AdminPanel({ isOwner, onLock }: { isOwner: boolean; onLock: () => void 
           <div>
             <NewMockPlacement />
             {!newMockType && (
-              <div className="grid sm:grid-cols-3 gap-3">
+              <div className="grid sm:grid-cols-2 gap-3">
                 <MockTypeCard
                   title="Full mock"
                   subtitle="English 2 modul (27+27) + Math 2 modul (22+22)"
@@ -1779,6 +1899,11 @@ function AdminPanel({ isOwner, onLock }: { isOwner: boolean; onLock: () => void 
                   subtitle="2 modul, 27+27 ta savol"
                   onClick={() => switchMock('english')}
                 />
+                <MockTypeCard
+                  title="Adaptiv mock"
+                  subtitle="1-modul natijasiga qarab easy yoki hard 2-modul"
+                  onClick={() => switchMock('adaptive')}
+                />
               </div>
             )}
 
@@ -1793,6 +1918,7 @@ function AdminPanel({ isOwner, onLock }: { isOwner: boolean; onLock: () => void 
                 {newMockType === 'full' && <FullMockForm />}
                 {newMockType === 'math' && <MathMockForm />}
                 {newMockType === 'english' && <EnglishMockForm />}
+                {newMockType === 'adaptive' && <AdaptiveMockForm />}
               </div>
             )}
           </div>

@@ -44,6 +44,8 @@ export type MockTestSummary = {
   sortOrder: number | null
   /** When the mock's settings row was created (ISO) — admin list "newest first"; null for old rows. */
   createdAt: string | null
+  /** Adaptive mock (Module 2 easy / hard). */
+  adaptive: boolean
   /** The code(s) this mock has in the Telegram bot — admin list only. */
   botCodes?: string[]
 }
@@ -78,6 +80,7 @@ export async function GET(req: NextRequest) {
           placement: c.placement as TestPlacement,
           mathLayout: (c.math_layout === 'sequential' ? 'sequential' : 'modules') as MathLayout,
           published: c.published !== false,
+          adaptive: c.adaptive === true,
           hasVideo: !!c.video_id,
           publishAt: (c.publish_at as string | null) ?? null,
           sections: rowSections(c),
@@ -124,6 +127,7 @@ export async function GET(req: NextRequest) {
           placement: config?.placement ?? 'mock',
           mathLayout: config?.mathLayout ?? 'modules',
           published: config?.published ?? true,
+          adaptive: config?.adaptive ?? false,
           hasVideo: config?.hasVideo ?? false,
           publishAt: includeDrafts ? (config?.publishAt ?? null) : null,
           done: doneLabels.has(label),

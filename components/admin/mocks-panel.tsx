@@ -747,6 +747,12 @@ export function MocksPanel({ visible = true, onEdit }: { visible?: boolean; onEd
                     </PlaceBtn>
                     <CopyLinkButton label={t.label} />
                     <DownloadTestPdfButton compact testTitle={t.label} loadItems={() => loadMockPdfItems(t.label)} label="PDF yuklab olish" />
+                    {t.subject === 'full' && (
+                      <>
+                        <DownloadTestPdfButton compact testTitle={`${t.label} — English`} loadItems={() => loadMockPdfItems(t.label, 'reading')} label="English PDF" />
+                        <DownloadTestPdfButton compact testTitle={`${t.label} — Math`} loadItems={() => loadMockPdfItems(t.label, 'math')} label="Math PDF" />
+                      </>
+                    )}
                   </div>
                 </div>
                 {isOpen && (

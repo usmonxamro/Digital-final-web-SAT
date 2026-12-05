@@ -23,6 +23,9 @@ export async function POST(req: NextRequest) {
   const testLabel: string | null = body?.testLabel?.trim() || null
   const moduleNumberRaw = body?.moduleNumber
   const moduleNumber: 1 | 2 | null = moduleNumberRaw === 1 || moduleNumberRaw === 2 ? moduleNumberRaw : null
+  const level: 'easy' | 'hard' | null = moduleNumber === 2 && (body?.moduleLevel === 'easy' || body?.moduleLevel === 'hard') ? body.moduleLevel : null
+  // Rows that belong to this version of an adaptive Module 2 (plus unversioned leftovers of the same module).
+  const levelFilter = level ? `module_level.eq.${level},module_level.is.null` : null
   // When true, first deletes any existing rows for this exact
   // (test_label, kind, module_number) group before inserting — used by the
   // "testni tahrirlash" flow to replace a single module's questions
@@ -61,6 +64,7 @@ export async function POST(req: NextRequest) {
     let oldQuery = supabase.from('questions').select('prompt, type, correct, correct_value, created_at').eq('kind', kind)
     oldQuery = testLabel ? oldQuery.eq('test_label', testLabel) : oldQuery.is('test_label', null)
     oldQuery = moduleNumber ? oldQuery.eq('module_number', moduleNumber) : oldQuery.is('module_number', null)
+    if (levelFilter) oldQuery = oldQuery.or(levelFilter)
     const { data: oldRows } = await oldQuery.order('created_at', { ascending: true })
     for (const r of oldRows ?? []) {
       replacedExisting++
@@ -74,6 +78,7 @@ export async function POST(req: NextRequest) {
     let delQuery = supabase.from('questions').delete().eq('kind', kind)
     delQuery = testLabel ? delQuery.eq('test_label', testLabel) : delQuery.is('test_label', null)
     delQuery = moduleNumber ? delQuery.eq('module_number', moduleNumber) : delQuery.is('module_number', null)
+    if (levelFilter) delQuery = delQuery.or(levelFilter)
     const { error: delError } = await delQuery
     if (delError) {
       return NextResponse.json({ error: `Eski savollarni o'chirishda xatolik: ${delError.message}` }, { status: 500 })
@@ -120,6 +125,7 @@ export async function POST(req: NextRequest) {
       explanation: q.explanation ?? null,
       test_label: testLabel,
       module_number: moduleNumber,
+      ...(level ? { module_level: level } : {}),
     }
   })
   const missingKeys = rows.filter((r) => !r.correct && !r.correct_value).length
@@ -174,6 +180,8 @@ export async function GET(req: NextRequest) {
     if (moduleParam === '1' || moduleParam === '2') {
       query = query.eq('module_number', Number(moduleParam))
     }
+    const levelParam = req.nextUrl.searchParams.get('level')
+    if (levelParam === 'easy' || levelParam === 'hard') query = query.eq('module_level', levelParam)
     const { data, error } = await query
     if (error) {
       return NextResponse.json({ error: `Savollarni olishda xatolik: ${error.message}` }, { status: 500 })
@@ -194,6 +202,7 @@ export async function GET(req: NextRequest) {
       explanation: row.explanation ?? undefined,
       layout: row.layout ?? undefined,
       moduleNumber: row.module_number ?? undefined,
+      moduleLevel: row.module_level ?? undefined,
     }))
     return NextResponse.json({ questions })
   }

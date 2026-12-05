@@ -102,11 +102,11 @@ export async function runKeyAudit(sb: SupabaseClient): Promise<AuditResult> {
     fetchAll<{ source: string; bot_code: string | null; test_label: string | null; correct: number | null; total: number | null; answers: Record<string, unknown> | null; wrong_nos: number[] | null; wrong_qids: string[] | null }>(
       (from, to) => sb.from('attempt_log').select('source, bot_code, test_label, correct, total, answers, wrong_nos, wrong_qids').order('id').range(from, to),
     ),
-    fetchAll<{ id: string; kind: string; type: string | null; correct: string | null; correct_value: string | null; module_number: number | null; test_label: string | null }>(
+    fetchAll<{ id: string; kind: string; type: string | null; correct: string | null; correct_value: string | null; module_number: number | null; module_level: string | null; test_label: string | null }>(
       (from, to) =>
         sb
           .from('questions')
-          .select('id, kind, type, correct, correct_value, module_number, test_label')
+          .select('id, kind, type, correct, correct_value, module_number, module_level, test_label')
           .not('test_label', 'is', null)
           .order('created_at', { ascending: true })
           .order('id', { ascending: true })
@@ -133,7 +133,7 @@ export async function runKeyAudit(sb: SupabaseClient): Promise<AuditResult> {
     const toQ = (kind: string): Question[] =>
       rows
         .filter((r) => r.kind === kind)
-        .map((r) => ({ id: r.id, type: (r.type ?? 'mcq') as Question['type'], prompt: '', moduleNumber: r.module_number === 1 || r.module_number === 2 ? r.module_number : undefined }) as Question)
+        .map((r) => ({ id: r.id, type: (r.type ?? 'mcq') as Question['type'], prompt: '', moduleNumber: r.module_number === 1 || r.module_number === 2 ? r.module_number : undefined, moduleLevel: (r.module_level ?? undefined) as Question['moduleLevel'] }) as Question)
     const items = await assemblePdfItems(
       cfg ? { subject: cfg.subject, placement: cfg.placement, scored: cfg.scored, mathLayout: cfg.math_layout } : null,
       async (kind) => toQ(kind),

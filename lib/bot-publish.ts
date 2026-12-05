@@ -32,6 +32,9 @@ export async function pushMockToBot(supabase: SupabaseClient, label: string): Pr
     if (!cfg) return { status: 'error', message: 'Mock topilmadi.' }
     if (cfg.subject === 'english') return { status: 'skipped', message: "English mock botga qo'shilmaydi (botda faqat Math testlar bor)." }
 
+    const { data: versioned } = await supabase.from('questions').select('id').eq('test_label', label).not('module_level', 'is', null).limit(1)
+    if (versioned?.length) return { status: 'skipped', message: "Adaptiv mock Telegram botga qo'shilmaydi (botda adaptiv rejim yo'q)." }
+
     const { data: have, error: haveErr } = await supabase.from('bot_tests').select('code').eq('test_label', label).limit(1)
     if (haveErr) {
       return { status: 'error', message: "Bot jadvallari yo'q yoki v100 SQL ishga tushirilmagan: " + haveErr.message }

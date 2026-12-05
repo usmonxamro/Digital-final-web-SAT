@@ -24,9 +24,12 @@ export default function PdfJobPage() {
         if (!res.ok) throw new Error(`API ${res.status}`)
         const data = (await res.json()) as { config: Parameters<typeof assemblePdfItems>[0]; reading: Question[]; math: Question[] }
         const items = await assemblePdfItems(data.config, async (kind) => (kind === 'math' ? data.math : data.reading))
-        if (items.length === 0) throw new Error('Mockda savol topilmadi')
-        await printTestPdf({ testTitle: label, items, mode: 'job' })
-        setMsg(`Tayyor: ${items.length} ta savol`)
+        // &only=reading | math → one subject as its own PDF.
+        const only = params.get('only')
+        const list = only === 'reading' || only === 'math' ? items.filter((it) => it.sectionKind === only) : items
+        if (list.length === 0) throw new Error('Mockda savol topilmadi')
+        await printTestPdf({ testTitle: only ? `${label} — ${only === 'math' ? 'Math' : 'English'}` : label, items: list, mode: 'job' })
+        setMsg(`Tayyor: ${list.length} ta savol`)
         w.__pdfReady = true
       } catch (e) {
         const text = e instanceof Error ? e.message : String(e)

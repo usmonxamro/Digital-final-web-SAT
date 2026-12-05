@@ -24,7 +24,7 @@ async function scan(supabase: ReturnType<typeof supabaseAdmin>): Promise<MockCou
     Array.from({ length: pages }, (_, i) =>
       supabase
         .from('questions')
-        .select('kind, test_label')
+        .select('kind, test_label, module_level')
         .not('test_label', 'is', null)
         .order('id', { ascending: true })
         .range(i * PAGE, i * PAGE + PAGE - 1),
@@ -33,6 +33,7 @@ async function scan(supabase: ReturnType<typeof supabaseAdmin>): Promise<MockCou
   const byLabel: MockCounts = new Map()
   for (const { data } of parts) {
     for (const row of data ?? []) {
+      if (row.module_level === 'easy') continue // adaptive: a student sees only one version of Module 2
       const label = row.test_label as string
       const bucket = byLabel.get(label) ?? { readingCount: 0, mathCount: 0 }
       if (row.kind === 'reading') bucket.readingCount++

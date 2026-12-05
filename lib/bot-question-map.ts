@@ -24,6 +24,7 @@ export function rowToQuestion(r: Row): Question & { kind: 'reading' | 'math' } {
     explanation: (r.explanation as string) ?? undefined,
     layout: (r.layout as Question['layout']) ?? undefined,
     moduleNumber: r.module_number === 1 || r.module_number === 2 ? (r.module_number as 1 | 2) : undefined,
+    moduleLevel: (r.module_level as Question['moduleLevel']) ?? undefined,
   }
 }
 
