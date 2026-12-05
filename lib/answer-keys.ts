@@ -51,7 +51,7 @@ export async function checkAnswerKeys(supabase: SupabaseClient, testLabel: strin
 /** Human-readable (Uzbek) explanation of why a mock cannot be published yet. */
 export function keyGapMessage(c: KeyCheck): string {
   const where = c.gaps
-    .map((g) => `${g.kind === 'reading' ? 'English' : 'Math'}${g.module ? ` ${g.module}-modul` : ''}: ${g.missing} ta`)
+    .map((g) => `${g.kind === 'reading' ? 'English' : 'Math'}${g.module === 3 ? ' 2-modul (oson)' : g.module ? ` ${g.module}-modul` : ''}: ${g.missing} ta`)
     .join(', ')
   return (
     `Javob kaliti to'liq emas — ${c.missing} ta savolda to'g'ri javob kiritilmagan (jami ${c.total} ta savoldan; ${where}). ` +

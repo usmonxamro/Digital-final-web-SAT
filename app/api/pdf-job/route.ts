@@ -33,6 +33,8 @@ export async function GET(req: NextRequest) {
           .select('*')
           .eq('kind', kind)
           .eq('test_label', label)
+          // The easier adaptive Module 2 (module_number 3) is not part of the mock's PDF.
+          .or('module_number.is.null,module_number.neq.3')
           .order('created_at', { ascending: true })
           .order('id', { ascending: true })
         return (data ?? []).map(

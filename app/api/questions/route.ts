@@ -105,7 +105,7 @@ export async function GET(req: NextRequest) {
       // The one exception: the admin (access code entered) asking with ?keys=1 from "Check it now".
       ...(withKeys ? { correct: row.correct ?? undefined, correctValue: row.correct_value ?? undefined } : {}),
       layout: row.layout ?? undefined,
-      moduleNumber: row.module_number === 1 || row.module_number === 2 ? row.module_number : undefined,
+      moduleNumber: row.module_number === 1 || row.module_number === 2 || row.module_number === 3 ? row.module_number : undefined,
     }))
 
     return NextResponse.json({ questions })

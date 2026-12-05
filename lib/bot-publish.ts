@@ -46,6 +46,8 @@ export async function pushMockToBot(supabase: SupabaseClient, label: string): Pr
         .select('id, type, correct, correct_value, module_number')
         .eq('kind', kind)
         .eq('test_label', label)
+        // The easier adaptive Module 2 (module_number 3) is a site-only alternative: not part of the bot test / PDF.
+        .or('module_number.is.null,module_number.neq.3')
         .order('created_at', { ascending: true })
         .order('id', { ascending: true })
       return (data ?? []).map((r: Row) => {

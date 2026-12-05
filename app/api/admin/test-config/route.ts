@@ -8,6 +8,7 @@ import { isMissingColumn } from '@/lib/db-columns'
 import { groupBySlug, configGroups } from '@/lib/course-groups'
 import { cleanSections, legacySection, rowSections, type MockSection } from '@/lib/mock-sections'
 import { loadCourseGroups } from '@/lib/course-groups-db'
+import { cleanThreshold } from '@/lib/scoring'
 
 
 export type ModuleMinutes = { rw1?: number; rw2?: number; m1?: number; m2?: number; seq?: number }
@@ -45,6 +46,8 @@ export type TestConfig = {
   courseGroups: string[]
   /** Suggested time (minutes) shown once on a task's start screen; null = none. */
   recommendedMinutes: number | null
+  /** Adaptive mocks: Module 1 correct answers needed for the harder Module 2, per section (null = default). */
+  adaptiveThreshold: Partial<Record<'reading' | 'math', number>> | null
 }
 
 /** Keeps only known keys with a sane number of minutes (1–300). */
@@ -238,6 +241,7 @@ export async function GET(req: NextRequest) {
       pdfDownload: row.pdf_download === true,
       courseGroups: configGroups(row),
       recommendedMinutes: typeof row.recommended_minutes === 'number' ? row.recommended_minutes : null,
+      adaptiveThreshold: cleanThreshold(row.adaptive_threshold),
     }))
 
     return NextResponse.json(testLabel ? { config: configs[0] ?? null } : { configs })
@@ -289,6 +293,8 @@ export async function PATCH(req: NextRequest) {
     const n = Number(body.recommendedMinutes)
     patch.recommended_minutes = Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), 600) : null
   }
+  // Adaptive routing threshold: { adaptiveThreshold: { reading: 16, math: 13 } } (null / {} = default).
+  if (body && 'adaptiveThreshold' in body) patch.adaptive_threshold = cleanThreshold(body.adaptiveThreshold)
   if (Object.keys(patch).length === 0) return NextResponse.json({ error: "O'zgartirish yo'q." }, { status: 400 })
   const sb = supabaseAdmin()
   let { data: hit, error } = await sb.from('test_configs').update(patch).eq('test_label', testLabel).select('test_label')
@@ -302,7 +308,9 @@ export async function PATCH(req: NextRequest) {
   }
   if (error) {
     const hint =
-      'sections' in patch || 'pdf_download' in patch
+      'adaptive_threshold' in patch
+        ? 'v125_adaptive'
+        : 'sections' in patch || 'pdf_download' in patch
         ? 'v79'
         : 'folder_ids' in patch
           ? 'v78'

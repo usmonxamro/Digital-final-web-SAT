@@ -22,7 +22,8 @@ export async function POST(req: NextRequest) {
   const questions: unknown = body?.questions
   const testLabel: string | null = body?.testLabel?.trim() || null
   const moduleNumberRaw = body?.moduleNumber
-  const moduleNumber: 1 | 2 | null = moduleNumberRaw === 1 || moduleNumberRaw === 2 ? moduleNumberRaw : null
+  // 3 = the easier version of Module 2 (adaptive mocks).
+  const moduleNumber: 1 | 2 | 3 | null = moduleNumberRaw === 1 || moduleNumberRaw === 2 || moduleNumberRaw === 3 ? moduleNumberRaw : null
   // When true, first deletes any existing rows for this exact
   // (test_label, kind, module_number) group before inserting — used by the
   // "testni tahrirlash" flow to replace a single module's questions
@@ -123,6 +124,11 @@ export async function POST(req: NextRequest) {
     }
   })
   const missingKeys = rows.filter((r) => !r.correct && !r.correct_value).length
+  // An empty list with replace = "remove this module" (e.g. switching a mock's adaptive Module 2 off).
+  if (rows.length === 0) {
+    if (replace) await invalidateMockPdf(supabase, [testLabel]).catch(() => {})
+    return NextResponse.json({ ok: true, inserted: 0, keptKeys: 0, missingKeys: 0, replacedExisting })
+  }
 
   // Keep a question's saved block arrangement across JSON edits / re-imports.
   // Only sent when some question has one, so a database without the v36
@@ -171,7 +177,7 @@ export async function GET(req: NextRequest) {
   if (kind === 'reading' || kind === 'math') {
     let query = supabase.from('questions').select('*').eq('kind', kind).order('created_at', { ascending: true }).order('id', { ascending: true })
     query = testLabel ? query.eq('test_label', testLabel) : query.is('test_label', null)
-    if (moduleParam === '1' || moduleParam === '2') {
+    if (moduleParam === '1' || moduleParam === '2' || moduleParam === '3') {
       query = query.eq('module_number', Number(moduleParam))
     }
     const { data, error } = await query

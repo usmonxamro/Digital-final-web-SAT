@@ -18,7 +18,7 @@ import type { LayoutEdit } from '@/components/question-stimulus'
 import { TransitionScreen } from '@/components/transition-screen'
 import { ScoreReport, type ReviewItem } from '@/components/score-report'
 import { PracticeResultScreen, type PracticeReviewItem } from '@/components/practice-result-screen'
-import { buildSectionResult, type SectionResult } from '@/lib/scoring'
+import { buildSectionResult, type Route, type SectionResult } from '@/lib/scoring'
 import {
   questionAt,
   isCorrectAnswer,
@@ -46,7 +46,7 @@ function keyFor(moduleId: string, qIndex: number) {
 }
 
 function ExamEngine({
-  modules,
+  modules: baseModules,
   testTitle,
   scoringMode,
   singleSubjectKind,
@@ -78,6 +78,24 @@ function ExamEngine({
 }) {
   const router = useRouter()
   const isMobile = useIsMobile()
+
+  /* ------------- adaptive Module 2 (like the real Digital SAT) ------------- */
+  // After Module 1 the server decides — from the hidden answer key — whether this student gets the
+  // harder (pool) or the easier (easyPool) version of Module 2. Everything below works on `modules`,
+  // where each adaptive Module 2 already carries the version the student was routed to.
+  const [routes, setRoutes] = useState<Partial<Record<SectionKind, Route>>>(resume?.routes ?? {})
+  const modules = useMemo(
+    () =>
+      baseModules.map((m) => {
+        if (!m.easyPool || routes[m.kind] !== 'easy') return m
+        const cap = m.kind === 'math' ? 22 : 27
+        return { ...m, pool: m.easyPool, total: Math.min(cap, m.easyPool.length) }
+      }),
+    [baseModules, routes],
+  )
+  const isAdaptive = baseModules.some((m) => !!m.easyPool)
+  const routeJobs = useRef<Partial<Record<SectionKind, Promise<Route>>>>({})
+  const [routing, setRouting] = useState<{ idx: number; state: 'busy' | 'error' } | null>(null)
   const [moduleIdx, setModuleIdx] = useState(resume?.moduleIdx ?? 0)
   const [phase, setPhase] = useState<Phase>(preview ? 'testing' : (resume?.phase ?? 'moduleIntro'))
   const [current, setCurrent] = useState(resume?.current ?? 0)
@@ -350,7 +368,7 @@ function ExamEngine({
 
     return { rw, math, composite, rwTally, mathTally, practiceReview }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answers, keys])
+  }, [answers, keys, modules])
 
   // Once the exam is over, the server grades it (and saves the attempt for
   // scored tests). Only then do the answer keys / explanations arrive.
@@ -453,6 +471,7 @@ function ExamEngine({
       answered,
       total,
       moduleLabel: modules[moduleIdx]?.label ?? '',
+      ...(Object.keys(routes).length ? { routes } : {}),
     }
   }
   const flushProgress = useStableCallback(() => {
@@ -542,8 +561,71 @@ function ExamEngine({
     highlightFnRef.current = fn
   })
 
-  /** Directly begins a given module index: resets timer/question and starts testing. */
+  /** Does starting module `idx` still wait for the adaptive routing decision? */
+  function needsRoute(idx: number) {
+    const m = baseModules[idx]
+    return !!m?.easyPool && !preview && !routes[m.kind]
+  }
+
+  /** Asks the server which Module 2 version this student gets (once per section; retried a few times). */
+  function requestRoute(kind: SectionKind): Promise<Route> {
+    const known = routes[kind]
+    if (known) return Promise.resolve(known)
+    const running = routeJobs.current[kind]
+    if (running) return running
+    // Module 1 of this section = the first module of that kind (the adaptive Module 2 comes after it).
+    const m1 = baseModules.find((m) => m.kind === kind && !m.easyPool)
+    const items = m1
+      ? Array.from({ length: m1.total }, (_, i) => ({ qid: questionAt(m1, i).id ?? null, answer: answers[keyFor(m1.id, i)] ?? null }))
+      : []
+    const job = (async (): Promise<Route> => {
+      if (!startId) return 'hard'
+      let lastError: unknown = null
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await fetch('/api/exam/routing', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ startId, kind, items }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (res.ok && (data.route === 'hard' || data.route === 'easy')) return data.route as Route
+          lastError = data.error
+        } catch (e) {
+          lastError = e
+        }
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)))
+      }
+      throw lastError ?? new Error('routing failed')
+    })()
+    routeJobs.current[kind] = job
+    job
+      .then((r) => setRoutes((prev) => ({ ...prev, [kind]: r })))
+      .catch(() => {
+        delete routeJobs.current[kind]
+      })
+    return job
+  }
+
+  /** Begins a module; an adaptive Module 2 first waits for the routing decision. */
   function startModule(idx: number) {
+    if (needsRoute(idx)) {
+      const kind = baseModules[idx].kind
+      setRouting({ idx, state: 'busy' })
+      requestRoute(kind)
+        .then((r) => {
+          setRoutes((prev) => ({ ...prev, [kind]: r }))
+          setRouting(null)
+          beginModule(idx)
+        })
+        .catch(() => setRouting({ idx, state: 'error' }))
+      return
+    }
+    beginModule(idx)
+  }
+
+  /** Directly begins a given module index: resets timer/question and starts testing. */
+  function beginModule(idx: number) {
     setCalculatorOpen(false)
     setReferenceOpen(false)
     setModuleIdx(idx)
@@ -565,6 +647,8 @@ function ExamEngine({
     setReferenceOpen(false)
     setOvertimePrompt(false)
     const isLastModule = moduleIdx === modules.length - 1
+    // Module 1 of an adaptive section just ended: decide the route now, while the transition screen shows.
+    if (!isLastModule && needsRoute(moduleIdx + 1)) requestRoute(baseModules[moduleIdx + 1].kind).catch(() => {})
 
     if (isLastModule) {
       setFinishedAt(Date.now())
@@ -607,6 +691,29 @@ function ExamEngine({
 
   /* ------------------------------ Transitions ------------------------------ */
 
+  if (routing) {
+    return (
+      <div className="flex h-dvh flex-col items-center justify-center gap-4 bg-[#f8fafc] px-6 text-center text-[#0f172a]">
+        {routing.state === 'error' ? (
+          <>
+            <p className="max-w-sm text-sm font-semibold text-red-600">
+              Keyingi modulni tayyorlab bo&apos;lmadi. Internet aloqasini tekshirib, qayta urinib ko&apos;ring. Javoblaringiz saqlangan.
+            </p>
+            <button
+              type="button"
+              onClick={() => startModule(routing.idx)}
+              className="rounded-lg bg-[var(--ex-a,#0e7c75)] px-5 py-2.5 text-sm font-bold text-white hover:bg-[var(--ex-d,#0b4f4a)]"
+            >
+              Qayta urinish
+            </button>
+          </>
+        ) : (
+          <SatLoader variant="exam" fullscreen={false} theme="light" label="Keyingi modul tayyorlanmoqda…" />
+        )}
+      </div>
+    )
+  }
+
   if (phase === 'moduleIntro') {
     const subtitle =
       modules.length === 4
@@ -620,7 +727,11 @@ function ExamEngine({
       <TransitionScreen
         variant="start"
         title={testTitle}
-        subtitle={subtitle}
+        subtitle={
+          isAdaptive
+            ? `${subtitle} Bu mock real SAT kabi adaptive: 2-modulning qiyinligi 1-moduldagi natijangizga qarab tanlanadi.`
+            : subtitle
+        }
         badge={timerMode === 'countup' && recommendedMinutes ? `Tavsiya etilgan vaqt: ${recommendedMinutes} daqiqa` : undefined}
         onContinue={() => startModule(0)}
       />
@@ -901,7 +1012,7 @@ function splitHalves<T>(arr: T[]): [T[], T[]] {
  * in that case this falls back to the old behavior (fetch everything,
  * split the insertion-ordered list in half on the client).
  */
-async function fetchModuleAware(kind: SectionKind, testLabel: string, withKeys = false): Promise<[Question[], Question[]]> {
+async function fetchModuleAware(kind: SectionKind, testLabel: string, withKeys = false): Promise<[Question[], Question[], Question[]]> {
   // ONE request per section (it used to be one per module + a fallback): the server sends every
   // row of the test with its `moduleNumber`, we split here. Fewer requests = a much faster start.
   // withKeys: only the admin's "Check it now" asks for the answer keys (the server ignores it for anyone else).
@@ -909,30 +1020,66 @@ async function fetchModuleAware(kind: SectionKind, testLabel: string, withKeys =
   const all: Question[] = res.questions ?? []
   const m1 = all.filter((q) => q.moduleNumber === 1)
   const m2 = all.filter((q) => q.moduleNumber === 2)
-  if (m1.length > 0 || m2.length > 0) return [m1, m2]
+  // Adaptive mock: the easier version of Module 2 (module_number 3).
+  const easy = all.filter((q) => q.moduleNumber === 3)
+  if (m1.length > 0 || m2.length > 0) return [m1, m2, m2.length > 0 ? easy : []]
   // Legacy test imported before module numbers existed: split the insertion-ordered list in half.
-  return splitHalves<Question>(all)
+  const [a, b] = splitHalves<Question>(all.filter((q) => q.moduleNumber !== 3))
+  return [a, b, []]
+}
+
+/** Gives an adaptive Module 2 its easier version (only when both versions exist). */
+function withEasy(m: TestModule, easy: Question[]): TestModule {
+  return easy.length > 0 && m.pool.length > 0 ? { ...m, easyPool: easy } : m
+}
+
+/** Admin "Check it now": the easier Module 2 is shown as its own extra module, so both versions can be checked. */
+function expandForPreview(mods: TestModule[]): TestModule[] {
+  return mods.flatMap((m) => {
+    if (!m.easyPool) return [m]
+    const cap = m.kind === 'math' ? 22 : 27
+    const { easyPool, ...hard } = m
+    return [
+      { ...hard, label: `${m.label} — QIYIN versiya`, shortLabel: `${m.shortLabel} (qiyin)` },
+      {
+        ...hard,
+        id: `${m.id}-easy`,
+        label: `${m.label} — OSON versiya`,
+        shortLabel: `${m.shortLabel} (oson)`,
+        total: Math.min(cap, easyPool.length),
+        pool: easyPool,
+      },
+    ]
+  })
 }
 
 /** Builds a 4-module full test (Reading&Writing + Math) from a dedicated test's own, already-split modules. */
-function buildFullModules(r1: Question[], r2: Question[], m1: Question[], m2: Question[], mins: [number, number, number, number]): TestModule[] | null {
+function buildFullModules(
+  r1: Question[],
+  r2: Question[],
+  m1: Question[],
+  m2: Question[],
+  mins: [number, number, number, number],
+  rEasy: Question[] = [],
+  mEasy: Question[] = [],
+): TestModule[] | null {
   if (r1.length + r2.length === 0 || m1.length + m2.length === 0) return null
   return [
     { id: 'rw-1', kind: 'reading', label: 'Section 1, Module 1: Reading and Writing', shortLabel: 'Reading and Writing — Module 1', durationSec: mins[0] * 60, total: Math.min(27, r1.length), pool: r1 },
-    { id: 'rw-2', kind: 'reading', label: 'Section 1, Module 2: Reading and Writing', shortLabel: 'Reading and Writing — Module 2', durationSec: mins[1] * 60, total: Math.min(27, r2.length), pool: r2 },
+    withEasy({ id: 'rw-2', kind: 'reading', label: 'Section 1, Module 2: Reading and Writing', shortLabel: 'Reading and Writing — Module 2', durationSec: mins[1] * 60, total: Math.min(27, r2.length), pool: r2 }, rEasy),
     { id: 'math-1', kind: 'math', label: 'Section 2, Module 1: Math', shortLabel: 'Math — Module 1', durationSec: mins[2] * 60, total: Math.min(22, m1.length), pool: m1 },
-    { id: 'math-2', kind: 'math', label: 'Section 2, Module 2: Math', shortLabel: 'Math — Module 2', durationSec: mins[3] * 60, total: Math.min(22, m2.length), pool: m2 },
+    withEasy({ id: 'math-2', kind: 'math', label: 'Section 2, Module 2: Math', shortLabel: 'Math — Module 2', durationSec: mins[3] * 60, total: Math.min(22, m2.length), pool: m2 }, mEasy),
   ]
 }
 
 /** Builds a 2-module single-subject scored test (Math-only or R&W-only, 200-800 scale) from already-split modules. */
-function buildSingleScoredModules(kind: SectionKind, p1: Question[], p2: Question[], mins: [number, number]): TestModule[] | null {
+function buildSingleScoredModules(kind: SectionKind, p1: Question[], p2: Question[], mins: [number, number], easy: Question[] = []): TestModule[] | null {
   if (p1.length + p2.length === 0) return null
   const cap = kind === 'math' ? 22 : 27
   const label = kind === 'math' ? 'Math' : 'Reading and Writing'
   return [
     { id: `${kind}-1`, kind, label: `Module 1: ${label}`, shortLabel: `${label} — Module 1`, durationSec: mins[0] * 60, total: Math.min(cap, p1.length), pool: p1 },
-    { id: `${kind}-2`, kind, label: `Module 2: ${label}`, shortLabel: `${label} — Module 2`, durationSec: mins[1] * 60, total: Math.min(cap, p2.length), pool: p2 },
+    withEasy({ id: `${kind}-2`, kind, label: `Module 2: ${label}`, shortLabel: `${label} — Module 2`, durationSec: mins[1] * 60, total: Math.min(cap, p2.length), pool: p2 }, easy),
   ]
 }
 
@@ -1060,12 +1207,12 @@ function PageInner() {
           const timerMode: TimerMode = isCourseTask ? 'countup' : 'countdown'
 
           if (subject === 'full') {
-            const [[r1, r2], [m1, m2]] = await Promise.all([
+            const [[r1, r2, rEasy], [m1, m2, mEasy]] = await Promise.all([
               fetchModuleAware('reading', testParam, !!preview),
               fetchModuleAware('math', testParam, !!preview),
             ])
             if (cancelled) return
-            built = buildFullModules(r1, r2, m1, m2, [rwMins[0], rwMins[1], mathMins[0], mathMins[1]])
+            built = buildFullModules(r1, r2, m1, m2, [rwMins[0], rwMins[1], mathMins[0], mathMins[1]], rEasy, mEasy)
             scoringMode = 'full'
           } else {
             singleSubjectKind = subject === 'math' ? 'math' : 'reading'
@@ -1076,17 +1223,17 @@ function PageInner() {
                 `/api/questions?kind=${singleSubjectKind}&test=${encodeURIComponent(testParam)}${preview ? '&keys=1' : ''}`,
               ).then((r) => r.json())
               if (cancelled) return
-              built = buildPracticeModule(singleSubjectKind, flatRes.questions ?? [], minutes)
+              built = buildPracticeModule(singleSubjectKind, ((flatRes.questions ?? []) as Question[]).filter((q) => q.moduleNumber !== 3), minutes)
               scoringMode = 'practice'
             } else if (singleSubjectKind === 'math' && mathLayout === 'sequential') {
               const flatRes = await fetch(`/api/questions?kind=math&test=${encodeURIComponent(testParam)}${preview ? '&keys=1' : ''}`).then((r) => r.json())
               if (cancelled) return
-              built = buildSequentialScoredModule('math', flatRes.questions ?? [], mm?.seq ?? minutes * 2)
+              built = buildSequentialScoredModule('math', ((flatRes.questions ?? []) as Question[]).filter((q) => q.moduleNumber !== 3), mm?.seq ?? minutes * 2)
               scoringMode = 'single'
             } else {
-              const [p1, p2] = await fetchModuleAware(singleSubjectKind, testParam, !!preview)
+              const [p1, p2, pEasy] = await fetchModuleAware(singleSubjectKind, testParam, !!preview)
               if (cancelled) return
-              built = buildSingleScoredModules(singleSubjectKind, p1, p2, singleSubjectKind === 'math' ? mathMins : rwMins)
+              built = buildSingleScoredModules(singleSubjectKind, p1, p2, singleSubjectKind === 'math' ? mathMins : rwMins, pEasy)
               scoringMode = 'single'
             }
           }
@@ -1099,6 +1246,7 @@ function PageInner() {
                   : 'Bu test uchun hali yetarli savol yuklanmagan.',
             })
           } else {
+            if (preview) built = expandForPreview(built)
             // Saved progress only fits if the test still has that module (the teacher may have changed it).
             const resume = savedProgress && savedProgress.moduleIdx < built.length ? savedProgress : null
             setLoaded({

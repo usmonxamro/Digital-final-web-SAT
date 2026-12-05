@@ -224,8 +224,8 @@ export function ScoreReport({
           <p className="mt-1 text-sm text-[#64748b]">out of {outOf} &middot; completed in {elapsedLabel}</p>
 
           <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <SectionCard title="Reading and Writing" result={rw} skipped={singleSection === 'math'} />
-            <SectionCard title="Math" result={math} skipped={singleSection === 'reading'} />
+            <SectionCard title="Reading and Writing" result={rw} skipped={singleSection === 'math'} review={review.filter((r) => r.sectionKind === 'reading')} />
+            <SectionCard title="Math" result={math} skipped={singleSection === 'reading'} review={review.filter((r) => r.sectionKind === 'math')} />
           </div>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -358,10 +358,30 @@ export function ScoreReport({
   )
 }
 
-function SectionCard({ title, result, skipped }: { title: string; result: SectionResult; skipped?: boolean }) {
+function SectionCard({ title, result, skipped, review = [] }: { title: string; result: SectionResult; skipped?: boolean; review?: ReviewItem[] }) {
+  // Accuracy of each module separately (Module 1 decides which Module 2 the student gets).
+  const modules: { label: string; correct: number; total: number }[] = []
+  for (const r of review) {
+    let m = modules.find((x) => x.label === r.moduleLabel)
+    if (!m) modules.push((m = { label: r.moduleLabel, correct: 0, total: 0 }))
+    m.total++
+    if (r.correct) m.correct++
+  }
   return (
     <div className={`rounded-md border border-[#e2e8f0] bg-[#f8fafc] p-4 text-left ${skipped ? 'opacity-70' : ''}`}>
-      <p className="text-sm font-semibold text-[#0f172a]">{title}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-[#0f172a]">{title}</p>
+        {!skipped && result.route && (
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+              result.route === 'hard' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+            }`}
+            title="Real SAT kabi: 1-modul natijasiga qarab 2-modulning qiyin yoki oson versiyasi beriladi"
+          >
+            2-modul: {result.route === 'hard' ? 'Qiyin (Harder)' : 'Oson (Easier)'}
+          </span>
+        )}
+      </div>
       <p className="mt-1 text-3xl font-bold text-[#0f172a]">{result.scaled}</p>
       <p className="text-xs text-[#64748b]">out of 800</p>
       {skipped ? (
@@ -378,6 +398,32 @@ function SectionCard({ title, result, skipped }: { title: string; result: Sectio
             <span className="size-2 rounded-full bg-slate-400" /> {result.omitted} omitted
           </span>
         </div>
+      )}
+      {!skipped && modules.length > 1 && (
+        <div className="mt-3 space-y-1.5">
+          {modules.map((m) => {
+            const pct = m.total ? globalThis.Math.round((m.correct / m.total) * 100) : 0
+            return (
+              <div key={m.label} className="text-[11.5px] text-[#475569]">
+                <div className="flex justify-between">
+                  <span className="truncate">{m.label.replace(/^.*—\s*/, '')}</span>
+                  <span className="font-semibold text-[#0f172a]">
+                    {m.correct}/{m.total} · {pct}%
+                  </span>
+                </div>
+                <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-[#e2e8f0]">
+                  <div className="h-full rounded-full bg-[#0f172a]" style={{ width: `${pct}%` }} />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {!skipped && result.route === 'easy' && (
+        <p className="mt-3 rounded-md bg-amber-50 px-2.5 py-2 text-[11.5px] leading-snug text-amber-900">
+          1-modulda to&apos;g&apos;ri javoblar kam bo&apos;lgani uchun 2-modulning oson versiyasi berildi. Real SAT&apos;dagidek bu yo&apos;lda maksimal ball
+          ~{result.ceiling ?? 640}. Yuqori ball uchun 1-modulga ko&apos;proq e&apos;tibor bering.
+        </p>
       )}
     </div>
   )

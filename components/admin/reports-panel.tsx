@@ -162,7 +162,7 @@ function QuestionPreview({
   )
 }
 
-type FullQuestion = Question & { kind?: 'reading' | 'math'; testLabel?: string; moduleNumber?: 1 | 2 }
+type FullQuestion = Question & { kind?: 'reading' | 'math'; testLabel?: string; moduleNumber?: 1 | 2 | 3 }
 
 /**
  * "Shu joyning o'zida tuzatish": change the answer key (one click on A/B/C/D or a new grid-in value) and,

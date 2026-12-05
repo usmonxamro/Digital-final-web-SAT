@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { verifySession, SESSION_COOKIE } from '@/lib/auth'
 import { supabaseAdmin } from '@/lib/supabase'
-import { buildSectionResult } from '@/lib/scoring'
+import { buildSectionResult, scaleSection, type Route, type ScoredItem } from '@/lib/scoring'
 import { isMissingTable } from '@/lib/db-errors'
 import { fetchAll } from '@/lib/db-paginate'
 import {
@@ -26,16 +26,24 @@ type Row = {
   correct_value: string | null
   explanation: string | null
   domain: string | null
+  difficulty: string | null
   module_number: number | null
 }
 
 /** How many questions of `kind` the exam page actually shows for this test. */
-function presentedCount(rows: Pick<Row, 'kind' | 'module_number'>[], kind: Kind, practice: boolean, sequentialMath: boolean): number {
-  const list = rows.filter((r) => r.kind === kind)
+function presentedCount(
+  rows: Pick<Row, 'kind' | 'module_number'>[],
+  kind: Kind,
+  practice: boolean,
+  sequentialMath: boolean,
+  route: Route | null,
+): number {
+  // The other Module 2 version (the one this student was NOT routed to) is never shown.
+  const list = rows.filter((r) => r.kind === kind && r.module_number !== (route === 'easy' ? 2 : 3))
   if (practice) return list.length
   if (kind === 'math' && sequentialMath) return Math.min(44, list.length)
   const m1 = list.filter((r) => r.module_number === 1).length
-  const m2 = list.filter((r) => r.module_number === 2).length
+  const m2 = list.filter((r) => r.module_number === (route === 'easy' ? 3 : 2)).length
   if (m1 + m2 > 0) return Math.min(CAP[kind], m1) + Math.min(CAP[kind], m2)
   // Legacy test without module numbers: split in half on the page.
   const half = Math.ceil(list.length / 2)
@@ -74,6 +82,8 @@ export async function POST(req: NextRequest) {
   /* ----------------------------- the start record ---------------------------- */
   let label: string
   let wallSec: number | null = null
+  // Adaptive routing decided after Module 1 (/api/exam/routing), per section.
+  let storedRoutes: Partial<Record<Kind, Route>> = {}
   if (startId) {
     const { data: start } = await supabase.from('mock_starts').select('*').eq('id', startId).maybeSingle()
     if (!start || start.user_id !== session.userId) {
@@ -85,6 +95,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Bu imtihon natijasi allaqachon saqlangan.' }, { status: 409 })
     }
     label = start.test_label as string
+    storedRoutes = (start.routes ?? {}) as Partial<Record<Kind, Route>>
     if (start.started_at) wallSec = Math.max(0, Math.round((Date.now() - new Date(start.started_at as string).getTime()) / 1000))
   } else {
     const { error: probe } = await supabase.from('mock_starts').select('id').limit(1)
@@ -100,6 +111,8 @@ export async function POST(req: NextRequest) {
   let scoringMode: 'full' | 'single' | 'practice' = 'full'
   let rows: Row[] = []
   const totals: Record<Kind, number> = { reading: 0, math: 0 }
+  /** Which Module 2 each section used: null = that section has only one Module 2 (not adaptive). */
+  const routes: Record<Kind, Route | null> = { reading: null, math: null }
 
   // Only the questions the page actually submitted are loaded (no 1000-row cap),
   // always filtered to THIS test, so a foreign id is simply ignored.
@@ -110,7 +123,7 @@ export async function POST(req: NextRequest) {
         .filter((x): x is string => !!x),
     ),
   ]
-  const cols = 'id, kind, type, correct, correct_value, explanation, domain, module_number'
+  const cols = 'id, kind, type, correct, correct_value, explanation, domain, difficulty, module_number'
   async function loadSubmitted(testLabel: string | null) {
     const out: Row[] = []
     for (let i = 0; i < submittedIds.length; i += 100) {
@@ -130,14 +143,27 @@ export async function POST(req: NextRequest) {
         supabase!.from('questions').select('kind, module_number').eq('test_label', label).order('id').range(from, to),
       ),
     ])
-    rows = loaded
     subject = cfg?.subject === 'math' || cfg?.subject === 'english' ? cfg.subject : 'full'
     // Same rule as the exam page: a full test is always scored as a full test.
     const practice = subject !== 'full' && (cfg?.placement === 'course_task' || cfg?.scored === false)
     scoringMode = practice ? 'practice' : subject === 'full' ? 'full' : 'single'
     const sequential = subject === 'math' && cfg?.math_layout === 'sequential'
-    if (subject !== 'math') totals.reading = presentedCount(shape.data, 'reading', practice, sequential)
-    if (subject !== 'english') totals.math = presentedCount(shape.data, 'math', practice, sequential)
+    for (const k of ['reading', 'math'] as Kind[]) {
+      const adaptive = !practice && !sequential && shape.data.some((r) => r.kind === k && r.module_number === 3)
+      if (!adaptive) continue
+      // The stored decision wins; without one (older start) the submitted questions tell which version was shown.
+      const stored = storedRoutes[k]
+      routes[k] =
+        stored === 'hard' || stored === 'easy'
+          ? stored
+          : loaded.some((r) => r.kind === k && r.module_number === 3)
+            ? 'easy'
+            : 'hard'
+    }
+    // Only the Module 2 version this student was routed to counts.
+    rows = loaded.filter((r) => r.module_number !== (routes[r.kind] === 'easy' ? 2 : 3))
+    if (subject !== 'math') totals.reading = presentedCount(shape.data, 'reading', practice, sequential, routes.reading)
+    if (subject !== 'english') totals.math = presentedCount(shape.data, 'math', practice, sequential, routes.math)
   }
   const byId = new Map(rows.map((r) => [r.id, r]))
 
@@ -146,6 +172,7 @@ export async function POST(req: NextRequest) {
   const tally: Record<Kind, { c: number; i: number }> = { reading: { c: 0, i: 0 }, math: { c: 0, i: 0 } }
   const seen = new Set<string>()
   const review: Record<string, unknown>[] = []
+  const scored: Record<Kind, ScoredItem[]> = { reading: [], math: [] }
 
   for (const raw of rawItems as Record<string, unknown>[]) {
     if (!raw || typeof raw !== 'object') continue
@@ -154,6 +181,8 @@ export async function POST(req: NextRequest) {
     let q: Question | null = null
     let qid: string | null = null
     let domain = 'General'
+    let difficulty: string | null = null
+    let moduleNo: number | null = null
 
     if (typeof raw.qid === 'string' && byId.has(raw.qid)) {
       const row = byId.get(raw.qid)!
@@ -163,6 +192,8 @@ export async function POST(req: NextRequest) {
       kind = row.kind
       qid = row.id
       domain = row.domain ?? 'General'
+      difficulty = row.difficulty ?? null
+      moduleNo = row.module_number ?? null
       q = { type: row.type, correct: row.correct ?? undefined, correctValue: row.correct_value ?? undefined } as Question
       keys[row.id] = {
         correct: (row.correct as ChoiceId) ?? undefined,
@@ -177,13 +208,24 @@ export async function POST(req: NextRequest) {
       if (ok) tally[kind].c++
       else tally[kind].i++
     }
-    review.push({ questionId: qid, sectionKind: kind, domain, answer: answer ?? null, correct: ok, omitted: !answer })
+    scored[kind].push({ correct: ok, difficulty })
+    review.push({
+      questionId: qid,
+      sectionKind: kind,
+      domain,
+      difficulty,
+      module: moduleNo === 3 ? 2 : moduleNo,
+      route: routes[kind],
+      answer: answer ?? null,
+      correct: ok,
+      omitted: !answer,
+    })
   }
 
   const section = (k: Kind) => {
     const c = Math.min(tally[k].c, totals[k])
     const i = Math.min(tally[k].i, totals[k] - c)
-    return buildSectionResult(c, i, totals[k] - c - i, totals[k])
+    return buildSectionResult(c, i, totals[k] - c - i, totals[k], scaleSection(k, scored[k], totals[k], routes[k]), routes[k], k)
   }
   const rw = section('reading')
   const math = section('math')

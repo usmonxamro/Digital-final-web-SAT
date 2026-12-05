@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isCorrectAnswer, type Question } from '@/lib/test-data'
-import { scaleScore } from '@/lib/scoring'
+import { scaleSection, type Route } from '@/lib/scoring'
 
 /** Shape of one entry in test_attempts.review_json — see app/exam/page.tsx's
  *  submission payload. questionId is the admin-managed question's DB id
@@ -10,6 +10,9 @@ type ReviewEntry = {
   questionId: string | null
   sectionKind: 'reading' | 'math'
   domain?: string
+  /** Set since the adaptive scoring (v125): IRT-like weight + which Module 2 was taken. */
+  difficulty?: string | null
+  route?: Route | null
   answer: string | null
   correct: boolean
   omitted: boolean
@@ -72,8 +75,8 @@ export async function rescoreAttemptsForQuestion(
 
       const rw = tallySection(nextReview, 'reading')
       const math = tallySection(nextReview, 'math')
-      const rwScaled = scaleScore(rw.correct, rw.total)
-      const mathScaled = scaleScore(math.correct, math.total)
+      const rwScaled = rescale(nextReview, 'reading', rw.total)
+      const mathScaled = rescale(nextReview, 'math', math.total)
       const subject = attempt.subject as 'full' | 'math' | 'english'
       const composite = subject === 'full' ? rwScaled + mathScaled : subject === 'math' ? mathScaled : rwScaled
 
@@ -197,6 +200,13 @@ export async function notifyRescoredStudents(supabase: SupabaseClient, changes: 
   } catch {
     return 0
   }
+}
+
+/** Same scale as /api/exam/grade: difficulty weights + the route the student took. */
+function rescale(review: ReviewEntry[], kind: 'reading' | 'math', total: number) {
+  const list = review.filter((e) => e && e.sectionKind === kind)
+  const route = list.find((e) => e.route === 'hard' || e.route === 'easy')?.route ?? null
+  return scaleSection(kind, list.map((e) => ({ correct: !e.omitted && e.correct, difficulty: e.difficulty ?? null })), total, route)
 }
 
 function tallySection(review: ReviewEntry[], kind: 'reading' | 'math') {

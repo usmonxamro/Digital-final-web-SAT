@@ -19,9 +19,14 @@ function ordered(rows: Row[]) {
     const hasModules = list.some((r) => r.module_number === 1 || r.module_number === 2)
     const half = Math.ceil(list.length / 2)
     const mods: Row[][] = hasModules
-      ? [list.filter((r) => r.module_number !== 2), list.filter((r) => r.module_number === 2)]
+      ? [
+          list.filter((r) => r.module_number !== 2 && r.module_number !== 3),
+          list.filter((r) => r.module_number === 2),
+          list.filter((r) => r.module_number === 3), // adaptive: the easier Module 2
+        ]
       : [list.slice(0, half), list.slice(half)]
-    mods.forEach((m, mi) => m.forEach((row, i) => out.push({ row, label: `${name} — Module ${mi + 1} · ${i + 1}-savol` })))
+    const modName = ['Module 1', 'Module 2', 'Module 2 (oson)']
+    mods.forEach((m, mi) => m.forEach((row, i) => out.push({ row, label: `${name} — ${modName[mi]} · ${i + 1}-savol` })))
   }
   return out
 }

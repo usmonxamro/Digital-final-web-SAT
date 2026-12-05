@@ -19,6 +19,8 @@ export type ExamProgress = {
   eliminated: Record<string, string[]>
   /** Seconds spent on each question (keyed like answers) — used for the PDF download check. */
   pace?: Record<string, number>
+  /** Adaptive mocks: which Module 2 each section was routed to (also stored on the server). */
+  routes?: Partial<Record<'reading' | 'math', 'hard' | 'easy'>>
   /** For the dashboard banner. */
   answered: number
   total: number
@@ -74,6 +76,12 @@ export function sanitizeProgress(raw: unknown): ExamProgress | null {
     total: Math.max(0, num(r.total, 1000)),
     moduleLabel: str(r.moduleLabel, 60),
   }
+  const routes: NonNullable<ExamProgress['routes']> = {}
+  for (const k of ['reading', 'math'] as const) {
+    const v = (r.routes as Record<string, unknown> | undefined)?.[k]
+    if (v === 'hard' || v === 'easy') routes[k] = v
+  }
+  if (Object.keys(routes).length) out.routes = routes
   return JSON.stringify(out).length > PROGRESS_MAX_BYTES ? null : out
 }
 

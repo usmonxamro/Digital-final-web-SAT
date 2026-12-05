@@ -51,6 +51,7 @@ import { StatsPanel } from '@/components/admin/stats-panel'
 import { UsersPanel } from '@/components/admin/users-panel'
 import { AdminsPanel } from '@/components/admin/admins-panel'
 import { ModuleImportCard } from '@/components/admin/module-import-card'
+import { AdaptivePanel } from '@/components/admin/adaptive-panel'
 import { BookBankImport } from '@/components/admin/book-bank-import'
 import { BookBankBrowser } from '@/components/admin/book-bank-browser'
 import { BookPickFlow } from '@/components/admin/book-pick-flow'
@@ -74,7 +75,7 @@ async function saveModule(opts: {
   kind: SectionKind
   questions: Question[]
   testLabel: string
-  moduleNumber?: 1 | 2
+  moduleNumber?: 1 | 2 | 3
   /** false for the general skill bank, which is purely additive — never wipe it. */
   replace?: boolean
 }): Promise<{ ok: boolean; message: string }> {
@@ -191,7 +192,7 @@ function PostSaveAnswerEntry({
   targets,
 }: {
   testLabel: string
-  targets: { kind: SectionKind; moduleNumber?: 1 | 2; label: string }[]
+  targets: { kind: SectionKind; moduleNumber?: 1 | 2 | 3; label: string }[]
 }) {
   const [sections, setSections] = useState<AnswerSection[] | null>(null)
   const [loading, setLoading] = useState(true)
@@ -782,33 +783,28 @@ function TaskForm() {
 
 /* ------------------------------ Edit test browser --------------------------- */
 
-type ModuleTarget = { kind: SectionKind; moduleNumber?: 1 | 2; label: string }
+type ModuleTarget = { kind: SectionKind; moduleNumber?: 1 | 2 | 3; label: string }
+
+/** Module 1, Module 2 (harder / standard) and the optional EASIER Module 2 of one section of a scored mock. */
+const sectionTargets = (kind: SectionKind): ModuleTarget[] => {
+  const n = kind === 'math' ? 'Math' : 'Eng'
+  return [
+    { kind, moduleNumber: 1, label: `${n} 1-Modul` },
+    { kind, moduleNumber: 2, label: `${n} 2-Modul (qiyin / asosiy)` },
+    { kind, moduleNumber: 3, label: `${n} 2-Modul — OSON versiya (ixtiyoriy, adaptive)` },
+  ]
+}
 
 function modulesFor(test: MockTestSummary): ModuleTarget[] {
   // A task / unscored practice set is one flat list of any length (no modules).
   if (test.subject !== 'full' && (test.placement === 'course_task' || !test.scored)) {
     return [{ kind: test.subject === 'math' ? 'math' : 'reading', label: 'Vazifa savollari (istalgancha)' }]
   }
-  if (test.subject === 'full') {
-    return [
-      { kind: 'reading', moduleNumber: 1, label: 'Eng 1-Modul' },
-      { kind: 'reading', moduleNumber: 2, label: 'Eng 2-Modul' },
-      { kind: 'math', moduleNumber: 1, label: 'Math 1-Modul' },
-      { kind: 'math', moduleNumber: 2, label: 'Math 2-Modul' },
-    ]
-  }
+  if (test.subject === 'full') return [...sectionTargets('reading'), ...sectionTargets('math')]
   if (test.subject === 'math') {
-    return test.mathLayout === 'sequential'
-      ? [{ kind: 'math', label: 'Math (44 ta, ketma-ket)' }]
-      : [
-          { kind: 'math', moduleNumber: 1, label: 'Math 1-Modul' },
-          { kind: 'math', moduleNumber: 2, label: 'Math 2-Modul' },
-        ]
+    return test.mathLayout === 'sequential' ? [{ kind: 'math', label: 'Math (44 ta, ketma-ket)' }] : sectionTargets('math')
   }
-  return [
-    { kind: 'reading', moduleNumber: 1, label: 'Eng 1-Modul' },
-    { kind: 'reading', moduleNumber: 2, label: 'Eng 2-Modul' },
-  ]
+  return sectionTargets('reading')
 }
 
 type LoadedModule = {
@@ -848,7 +844,10 @@ function TestEditorModal({ test, onClose, onChanged }: { test: MockTestSummary; 
   const [saving, setSaving] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [answersKey, setAnswersKey] = useState(0)
+  // Bumped to reload every module from the database (e.g. after the easier Module 2 was removed).
+  const [reloadKey, setReloadKey] = useState(0)
   const keyOf = (t: ModuleTarget) => `${t.kind}-${t.moduleNumber ?? 'seq'}`
+  const adaptiveKinds = useMemo(() => [...new Set(targets.filter((t) => t.moduleNumber === 3).map((t) => t.kind))], [targets])
 
   useEffect(() => {
     let off = false
@@ -863,7 +862,7 @@ function TestEditorModal({ test, onClose, onChanged }: { test: MockTestSummary; 
     return () => {
       off = true
     }
-  }, [test.label, targets])
+  }, [test.label, targets, reloadKey])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && requestClose()
@@ -954,6 +953,7 @@ function TestEditorModal({ test, onClose, onChanged }: { test: MockTestSummary; 
         } else {
           // 3) The number of questions changed: the module is rewritten as a whole.
           if (
+            m.ids.length > 0 &&
             !window.confirm(
               `${m.target.label}: savollar soni ${m.ids.length} → ${cur.length} ga o'zgardi. Modul butunlay qayta yoziladi (oldingi natijalar statistikasining shu savollar bilan bog'lanishi uziladi). Davom etilsinmi?`,
             )
@@ -1009,6 +1009,23 @@ function TestEditorModal({ test, onClose, onChanged }: { test: MockTestSummary; 
 
         <PublishActions testLabel={test.label} onChange={onChanged} />
 
+        {modules !== null && adaptiveKinds.length > 0 && (
+          <AdaptivePanel
+            testLabel={test.label}
+            kinds={adaptiveKinds}
+            easyCounts={Object.fromEntries(
+              modules.filter((m) => m.target.moduleNumber === 3).map((m) => [m.target.kind, m.ids.length]),
+            )}
+            onRemoved={() => {
+              setCurrent({})
+              setModules(null)
+              setReloadKey((k) => k + 1)
+              setAnswersKey((k) => k + 1)
+              onChanged()
+            }}
+          />
+        )}
+
         {modules === null ? (
           <div className="flex items-center gap-2 py-6 text-[13px] text-ink-faint">
             <Loader2 size={15} className="animate-spin" /> Barcha modullar yuklanmoqda...
@@ -1019,7 +1036,7 @@ function TestEditorModal({ test, onClose, onChanged }: { test: MockTestSummary; 
             <div className="mb-4 grid gap-3 sm:grid-cols-2">
               {modules.map((m) => (
                 <ModuleImportCard
-                  key={`${test.label}-${keyOf(m.target)}`}
+                  key={`${test.label}-${keyOf(m.target)}-${reloadKey}`}
                   title={`${m.target.label} — joriy savollar`}
                   expectedCount={test.placement === 'course_task' || !test.scored ? null : m.target.kind === 'math' ? (m.target.moduleNumber ? 22 : 44) : 27}
                   initialRaw={m.initialRaw}

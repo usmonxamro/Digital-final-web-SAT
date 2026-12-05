@@ -44,8 +44,9 @@ export type Question = {
   image?: string
   /** SAT content domain, e.g. "Algebra" or "Craft and Structure". */
   domain?: string
-  /** 1 or 2 when the question was imported for a specific module (sent by /api/questions). */
-  moduleNumber?: 1 | 2
+  /** 1 or 2 when the question was imported for a specific module (sent by /api/questions).
+   *  3 = the EASIER version of Module 2 (adaptive mocks: shown instead of 2 after a weak Module 1). */
+  moduleNumber?: 1 | 2 | 3
   /** Optional visual arrangement of prompt paragraphs / tables / figure /
    *  equations, set in the admin's exam preview. See lib/question-layout.ts. */
   layout?: QuestionLayout | null
@@ -65,6 +66,9 @@ export type TestModule = {
   total: number
   /** Authored question pool; cycled to fill `total`. */
   pool: Question[]
+  /** Adaptive Module 2 only: the easier version. `pool` is then the harder one; after Module 1 the
+   *  server decides which of the two this student gets (/api/exam/routing). */
+  easyPool?: Question[]
 }
 
 /** Returns the question for a given index within a module (pool is cycled). */
