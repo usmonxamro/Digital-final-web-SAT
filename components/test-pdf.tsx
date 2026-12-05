@@ -603,7 +603,7 @@ export async function printTestPdf({ testTitle, items, onProgress, pack = true, 
   style.textContent = PRINT_CSS
   document.head.appendChild(style)
   try {
-    await Promise.all([...[400, 600, 700, 800].map((w) => document.fonts.load(`${w} 16px SATPrint`)), document.fonts.load('700 26px SATWatermark')])
+    await Promise.all([...[400, 600, 700, 800].map((w) => document.fonts.load(`${w} 16px SATPrint`)), document.fonts.load('300 24px SATWatermark')])
   } catch {
     /* falls back to Arial */
   }
