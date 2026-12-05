@@ -114,9 +114,9 @@ function QuestionDetail({
   return (
     <div className="border-t border-[#e2e8f0] bg-[#f8fafc] p-4 sm:p-5">
       {q.passage && (
-        <p className="mb-3 whitespace-pre-line rounded-lg border border-[#e2e8f0] bg-white p-3 text-sm leading-relaxed text-[#334155]">
-          {q.passage}
-        </p>
+        <div className="mb-3 rounded-lg border border-[#e2e8f0] bg-white p-3 text-sm leading-relaxed text-[#334155]">
+          <RichText text={q.passage} />
+        </div>
       )}
       {q.equations?.map((eq) => (
         <div key={eq} className="my-1.5 [&_.katex-display]:!my-1">

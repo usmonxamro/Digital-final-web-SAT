@@ -8,7 +8,8 @@ import { OptionCard } from '@/components/option-card'
 import { RichText } from '@/components/rich-text'
 import { QuestionImage } from '@/components/question-image'
 import { QuestionStimulus, type LayoutEdit } from '@/components/question-stimulus'
-import { resolveRows, serializeLayout } from '@/lib/question-layout'
+import { parseRichText, resolveRows, serializeLayout } from '@/lib/question-layout'
+import { MixedText } from '@/components/math'
 import { useIsMobile } from '@/lib/use-is-mobile'
 import type { ChoiceId, Question, TestModule } from '@/lib/test-data'
 
@@ -37,7 +38,11 @@ type HlRange = { id: string; start: number; end: number }
 /* ------------------------- text-offset helpers ------------------------- */
 
 function textOffset(container: Node, node: Node, offset: number): number | null {
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+  // Text inside [data-hl-skip] (a passage's data table) is not part of the highlightable text.
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+    acceptNode: (t) =>
+      (t.parentElement?.closest('[data-hl-skip]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  })
   let total = 0
   let n: Node | null
   while ((n = walker.nextNode())) {
@@ -71,9 +76,11 @@ function renderMarkedText(
   underline: { start: number; end: number } | null,
   highlights: HlRange[],
   onRemoveHighlight: (id: string) => void,
+  /** Blocks (data tables) placed between the text at these offsets. */
+  inserts: { at: number; node: React.ReactNode }[] = [],
 ) {
   const len = text.length
-  const points = new Set<number>([0, len])
+  const points = new Set<number>([0, len, ...inserts.map((x) => x.at)])
   if (underline) {
     points.add(Math.max(0, underline.start))
     points.add(Math.min(len, underline.end))
@@ -87,10 +94,12 @@ function renderMarkedText(
     .sort((a, b) => a - b)
 
   const nodes: React.ReactNode[] = []
+  const pushInsertsAt = (at: number) => inserts.forEach((x, k) => x.at === at && nodes.push(<div key={`ins-${k}`}>{x.node}</div>))
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = sorted[i]
     const b = sorted[i + 1]
     if (a === b) continue
+    pushInsertsAt(a)
     const seg = text.slice(a, b)
     const isUnderline = !!underline && a >= underline.start && b <= underline.end
     const hit = highlights.find((h) => a >= h.start && b <= h.end)
@@ -112,7 +121,69 @@ function renderMarkedText(
     }
     nodes.push(<span key={a}>{node}</span>)
   }
+  pushInsertsAt(len)
   return nodes
+}
+
+/**
+ * A passage may carry data tables ("| a | b |" Markdown or "a | b" lines). They are drawn as real
+ * tables like on Bluebook; the remaining text — the part that can be highlighted and underlined — is
+ * returned as `text`, with each table's position in it.
+ */
+type PassageTableData = { at: number; rows: string[][]; title?: string }
+
+function splitPassageTables(passage: string): { text: string; tables: PassageTableData[] } {
+  const pieces = parseRichText(passage)
+  if (!pieces.some((p) => p.kind === 'table')) return { text: passage, tables: [] }
+  let text = ''
+  const tables: PassageTableData[] = []
+  let title: string | undefined
+  pieces.forEach((p, i) => {
+    if (p.kind === 'table') {
+      tables.push({ at: text.length, rows: p.rows, title })
+      title = undefined
+      return
+    }
+    let t = p.text
+    // The table is a block of its own: drop the blank lines that only separated it from the text.
+    if (pieces[i - 1]?.kind === 'table') t = t.replace(/^\n+/, '')
+    if (pieces[i + 1]?.kind === 'table') {
+      t = t.replace(/\n+$/, '')
+      // A short last paragraph without end punctuation right above the table is its title
+      // (Bluebook prints it centered and bold over the table).
+      const cut = t.lastIndexOf('\n')
+      const last = t.slice(cut + 1).trim()
+      const ownParagraph = cut === -1 || t.slice(0, cut).endsWith('\n') || cut === 0
+      if (last && last.length <= 140 && ownParagraph && !/[.?!:;,"”)]$/.test(last)) {
+        title = last
+        t = cut === -1 ? '' : t.slice(0, cut).replace(/\n+$/, '')
+      }
+    }
+    text += t
+  })
+  return { text, tables }
+}
+
+/** A passage data table in Bluebook style (bold header row, thin grid, centered). */
+function PassageTable({ rows, title }: { rows: string[][]; title?: string }) {
+  return (
+    <div data-hl-skip className="my-3 select-none overflow-x-auto font-sans">
+      {title && <p className="mb-2 text-center text-[13.5px] font-bold leading-snug text-[#111] sm:text-[15px]">{title}</p>}
+      <table className="mx-auto border-collapse border border-[#111] text-[13px] leading-snug text-[#111] sm:text-[14.5px]">
+        <tbody>
+          {rows.map((row, r) => (
+            <tr key={r} className={r === 0 ? 'bg-[#f2f2f2] font-bold' : ''}>
+              {row.map((cell, c) => (
+                <td key={c} className="border border-[#111] px-3 py-1.5 text-center align-middle">
+                  <MixedText text={cell} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
 }
 
 /**
@@ -394,7 +465,8 @@ function QuestionViewImpl({
     setHighlightsByQ((m) => ({ ...m, [qKey]: (m[qKey] ?? []).filter((h) => h.id !== id) }))
   }
 
-  const passageText = question.passage ?? ''
+  const passageParts = useMemo(() => splitPassageTables(question.passage ?? ''), [question.passage])
+  const passageText = passageParts.text
   const underlineRange = useMemo(() => {
     if (!question.underline) return null
     const start = passageText.indexOf(question.underline)
@@ -403,9 +475,16 @@ function QuestionViewImpl({
   }, [passageText, question.underline])
 
   const markedPassage = useMemo(
-    () => renderMarkedText(passageText, underlineRange, highlights, removeHighlight),
+    () =>
+      renderMarkedText(
+        passageText,
+        underlineRange,
+        highlights,
+        removeHighlight,
+        passageParts.tables.map((t) => ({ at: t.at, node: <PassageTable rows={t.rows} title={t.title} /> })),
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [passageText, underlineRange, highlights],
+    [passageText, passageParts, underlineRange, highlights],
   )
 
   /* -------------------------------- q-head -------------------------------- */

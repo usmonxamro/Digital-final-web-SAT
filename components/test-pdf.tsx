@@ -12,6 +12,7 @@ import { fetchMockVocab } from '@/lib/use-mock-vocab'
 import { SITE_DOMAIN, SITE_URL, TG_PERSONAL } from '@/lib/contact'
 import type { Question } from '@/lib/test-data'
 import { ExamWatermark, WATERMARK_FONT_CSS } from '@/components/exam-watermark'
+import { parseRichText } from '@/lib/question-layout'
 
 /**
  * "Testni yuklab olish (PDF)": the finished mock's questions, ONE QUESTION PER PAGE, with the site's name on
@@ -297,6 +298,38 @@ function Frame({
   )
 }
 
+/** Passage text with its data tables ("| a | b |") drawn as real tables. */
+function PassageBody({ text, underline }: { text: string; underline?: string }) {
+  const pieces = parseRichText(text)
+  if (!pieces.some((p) => p.kind === 'table')) return <Underlined text={text} underline={underline} />
+  return (
+    <>
+      {pieces.map((p, i) =>
+        p.kind === 'text' ? (
+          <Underlined key={i} text={p.text.replace(/^\n+|\n+$/g, '')} underline={underline} />
+        ) : (
+          <table
+            key={i}
+            style={{ borderCollapse: 'collapse', margin: '10px auto', fontFamily: 'inherit', fontSize: 15, lineHeight: 1.35, whiteSpace: 'normal' }}
+          >
+            <tbody>
+              {p.rows.map((row, r) => (
+                <tr key={r} style={r === 0 ? { fontWeight: 700, background: '#f2f2f2' } : undefined}>
+                  {row.map((cell, c) => (
+                    <td key={c} style={{ border: '1px solid #111', padding: '4px 12px', textAlign: 'center' }}>
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ),
+      )}
+    </>
+  )
+}
+
 function Underlined({ text, underline }: { text: string; underline?: string }) {
   const at = underline ? text.indexOf(underline) : -1
   if (!underline || at === -1) return <>{text}</>
@@ -362,7 +395,7 @@ function QuestionBody({ item }: { item: PdfItem }) {
             borderLeft: `4px solid ${GREEN}`,
           }}
         >
-          <Underlined text={q.passage} underline={q.underline} />
+          <PassageBody text={q.passage} underline={q.underline} />
         </div>
       )}
       {reading && q.image && <QuestionImage src={q.image} scale={q.layout?.img?.scale} plain />}

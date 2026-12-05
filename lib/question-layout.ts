@@ -122,6 +122,20 @@ export function isTableRow(line: string) {
   return line.includes('|') && line.split('|').length >= 2 && line.trim().length > 1
 }
 
+/** Cells of one table line. Accepts both "a | b" and Markdown "| a | b |" (outer pipes dropped). */
+export function tableCells(line: string): string[] {
+  let t = line.trim()
+  if (t.startsWith('|')) t = t.slice(1)
+  if (t.endsWith('|')) t = t.slice(0, -1)
+  return t.split('|').map((c) => c.trim())
+}
+
+/** Markdown header separator such as "| --- | :---: |" — not a real row. */
+export function isTableSeparator(line: string) {
+  const cells = tableCells(line)
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c))
+}
+
 export type TextPiece = { kind: 'text'; text: string } | { kind: 'table'; rows: string[][] }
 
 /** Groups ≥2 consecutive "a | b" lines into tables; everything else is text. */
@@ -146,7 +160,9 @@ export function parseRichText(text: string): TextPiece[] {
   }
 
   for (const line of lines) {
-    if (isTableRow(line)) rowBuf.push(line.split('|').map((c) => c.trim()))
+    if (isTableRow(line)) {
+      if (!isTableSeparator(line)) rowBuf.push(tableCells(line))
+    }
     else {
       flushRows()
       textBuf.push(line)
